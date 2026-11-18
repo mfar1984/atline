@@ -709,6 +709,13 @@ class ExternalSettingsController extends Controller
         }
         
         if ($request->has('parent_id')) {
+            // The parent list in the edit dialog includes this location and its
+            // sub-locations; saving one of them would make the hierarchy a loop.
+            if (!$location->canHaveParent($validated['parent_id'])) {
+                return redirect()->route('external.settings.index', ['tab' => 'locations'])
+                    ->with('error', 'Cannot update location. A location cannot be placed under itself or one of its own sub-locations.');
+            }
+
             $updateData['parent_id'] = $validated['parent_id'];
         }
 

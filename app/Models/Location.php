@@ -41,9 +41,14 @@ class Location extends Model
     public function getFullPathAttribute(): string
     {
         $path = [$this->name];
+        $seen = [$this->id];
         $parent = $this->parent;
         
-        while ($parent) {
+        // Stop at a location that is already in the path. A parent chain that
+        // loops back on itself would otherwise never end, and the Locations tab
+        // (which builds this path for every location) could no longer load.
+        while ($parent && !in_array($parent->id, $seen, true)) {
+            $seen[] = $parent->id;
             array_unshift($path, $parent->name);
             $parent = $parent->parent;
         }
@@ -55,6 +60,33 @@ class Location extends Model
     public function canBeDeleted(): bool
     {
         return $this->assets()->count() === 0 && $this->children()->count() === 0;
+    }
+
+    // Check if a parent can be assigned without creating a loop: a location
+    // cannot sit under itself or under one of its own sub-locations
+    public function canHaveParent($parentId): bool
+    {
+        $seen = [];
+        
+        // Walk up from the proposed parent. Reaching this location means the
+        // proposed parent is this location or one of its descendants. Trashed
+        // locations are included because restoring one would bring the loop back.
+        while ($parentId) {
+            $parentId = (int) $parentId;
+            
+            if ($parentId === $this->id) {
+                return false;
+            }
+            
+            if (in_array($parentId, $seen, true)) {
+                break;
+            }
+            
+            $seen[] = $parentId;
+            $parentId = static::withTrashed()->whereKey($parentId)->value('parent_id');
+        }
+        
+        return true;
     }
 
     // Scope for active locations
