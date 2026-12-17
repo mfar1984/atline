@@ -18,7 +18,7 @@
         @endif
     </div>
     @permission('helpdesk_reports.export')
-    <button type="button" onclick="window.print()" 
+    <button type="button" onclick="printHelpdeskReport()" 
             class="inline-flex items-center gap-2 px-3 text-white text-xs font-medium rounded transition"
             style="min-height: 32px; background-color: #2563eb;">
         <span class="material-symbols-outlined" style="font-size: 14px;">print</span>
@@ -28,7 +28,6 @@
 </div>
 
 <!-- Organization / Project Filter -->
-<style>@media print { #reportFilterForm { display: none !important; } }</style>
 <form id="reportFilterForm" action="{{ route('helpdesk.index') }}" method="GET" class="flex items-center gap-2 mb-4" style="flex-wrap: wrap;">
     <input type="hidden" name="tab" value="reports">
     <select name="organization_id" id="reportOrganization" aria-label="Organization" class="px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500" style="font-family: Poppins, sans-serif; min-height: 32px; font-size: 11px; min-width: 200px; max-width: 320px;">
@@ -401,6 +400,16 @@
 <!-- End Reports Container -->
 
 @push('scripts')
+@include('helpdesk.partials.report-print')
+<script>
+// The document title becomes the suggested PDF file name
+function printHelpdeskReport() {
+    const title = document.title;
+    document.title = document.getElementById('helpdeskPrint').dataset.fileName;
+    window.print();
+    document.title = title;
+}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {

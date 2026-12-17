@@ -19,6 +19,7 @@ use App\Models\TicketAttachment;
 use App\Models\User;
 use App\Services\ActivityLogService;
 use App\Services\HelpdeskEmailService;
+use App\Services\HelpdeskTimingService;
 use App\Services\TicketNotificationService;
 use App\Traits\ProjectAccess;
 use Illuminate\Http\Request;
@@ -96,57 +97,6 @@ class HelpdeskController extends Controller
         }
 
         return $query;
-    }
-
-    /**
-     * Hours from ticket creation to the first staff reply, one entry per
-     * answered ticket. Internal notes are not a response to the client.
-     */
-    private function getFirstResponseHours($baseQuery)
-    {
-        $firstReplies = TicketReply::whereIn('ticket_id', (clone $baseQuery)->select('tickets.id'))
-            ->where('is_internal_note', false)
-            ->whereHas('user', fn($q) => $q->whereHas('employee'))
-            ->groupBy('ticket_id')
-            ->selectRaw('ticket_id, MIN(created_at) as first_reply_at')
-            ->toBase()
-            ->pluck('first_reply_at', 'ticket_id');
-
-        return (clone $baseQuery)->whereIn('id', $firstReplies->keys())
-            ->get(['id', 'created_at'])
-            ->map(fn($ticket) => $ticket->created_at->diffInHours($firstReplies[$ticket->id]));
-    }
-
-    /**
-     * Format an average number of hours for the report cards
-     */
-    private function formatAvgHours($avgHours): string
-    {
-        if (!$avgHours) {
-            return '0h';
-        }
-        if ($avgHours < 1) {
-            return max(1, (int) round($avgHours * 60)) . 'm';
-        }
-        if ($avgHours < 24) {
-            return round($avgHours) . 'h';
-        }
-
-        return round($avgHours / 24, 1) . 'd';
-    }
-
-    /**
-     * Calculate average resolution time for tickets (from first reply to resolved)
-     */
-    private function calculateAvgResolutionTime($baseQuery): string
-    {
-        $hours = (clone $baseQuery)->whereNotNull('resolved_at')
-            ->whereHas('replies')
-            ->withMin('replies', 'created_at')
-            ->get()
-            ->map(fn($ticket) => \Illuminate\Support\Carbon::parse($ticket->replies_min_created_at)->diffInHours($ticket->resolved_at));
-
-        return $this->formatAvgHours($hours->avg());
     }
 
     /**
@@ -477,6 +427,8 @@ class HelpdeskController extends Controller
         $recentTickets = collect();
         $isClient = $isClientUser;
         $reportFilters = [];
+        $reportTiming = [];
+        $timedTickets = collect();
 
         if ($activeTab === 'reports') {
             $reportFilters = $this->resolveReportFilters($request, $projectIds);
@@ -490,16 +442,15 @@ class HelpdeskController extends Controller
             );
             $inReport = fn($q) => $q->whereIn('tickets.id', (clone $baseQuery)->select('tickets.id'));
             $reportReplies = fn() => TicketReply::whereIn('ticket_id', (clone $baseQuery)->select('tickets.id'));
-            $firstResponseHours = $this->getFirstResponseHours($baseQuery);
+
+            $timingService = new HelpdeskTimingService();
+            $timedTickets = $timingService->tickets($baseQuery);
+            $reportTiming = $timingService->summarize($timedTickets);
 
             // Get reply counts
             $totalReplies = $reportReplies();
-            $staffReplies = $reportReplies()->whereHas('user', function($q) {
-                $q->whereHas('employee');
-            });
-            $clientReplies = $reportReplies()->whereHas('user', function($q) {
-                $q->whereDoesntHave('employee');
-            });
+            $staffReplies = HelpdeskTimingService::staffReplies($reportReplies());
+            $clientReplies = HelpdeskTimingService::clientReplies($reportReplies());
 
             // Clients covered by the report
             if ($reportFilters['organization'] || $reportFilters['project']) {
@@ -516,8 +467,8 @@ class HelpdeskController extends Controller
                 'pending_tickets' => (clone $baseQuery)->where('status', 'pending')->count(),
                 'resolved_tickets' => (clone $baseQuery)->where('status', 'resolved')->count(),
                 'closed_tickets' => (clone $baseQuery)->where('status', 'closed')->count(),
-                'avg_response_time' => $this->formatAvgHours($firstResponseHours->avg()),
-                'avg_resolution_time' => $this->calculateAvgResolutionTime($baseQuery),
+                'avg_response_time' => HelpdeskTimingService::format($timedTickets->avg('response_minutes')),
+                'avg_resolution_time' => HelpdeskTimingService::format($timedTickets->avg('handling_minutes')),
                 'total_replies' => $totalReplies->count(),
                 'staff_replies' => $staffReplies->count(),
                 'client_replies' => $clientReplies->count(),
@@ -567,7 +518,7 @@ class HelpdeskController extends Controller
             // Monthly Trend (last 6 months)
             $monthlyTrend = collect();
             for ($i = 5; $i >= 0; $i--) {
-                $date = now()->subMonths($i);
+                $date = now()->startOfMonth()->subMonths($i);
                 $createdQuery = (clone $baseQuery)->whereYear('created_at', $date->year)
                     ->whereMonth('created_at', $date->month);
                 $resolvedQuery = (clone $baseQuery)->whereYear('resolved_at', $date->year)
@@ -597,14 +548,14 @@ class HelpdeskController extends Controller
             if ($isStaff) {
                 $replyComparison = collect();
                 for ($i = 5; $i >= 0; $i--) {
-                    $date = now()->subMonths($i);
-                    $staffCount = $reportReplies()->whereYear('created_at', $date->year)
+                    $date = now()->startOfMonth()->subMonths($i);
+                    $staffCount = HelpdeskTimingService::staffReplies($reportReplies())
+                        ->whereYear('created_at', $date->year)
                         ->whereMonth('created_at', $date->month)
-                        ->whereHas('user', fn($q) => $q->whereHas('employee'))
                         ->count();
-                    $clientCount = $reportReplies()->whereYear('created_at', $date->year)
+                    $clientCount = HelpdeskTimingService::clientReplies($reportReplies())
+                        ->whereYear('created_at', $date->year)
                         ->whereMonth('created_at', $date->month)
-                        ->whereHas('user', fn($q) => $q->whereDoesntHave('employee'))
                         ->count();
 
                     $replyComparison->push([
@@ -623,7 +574,8 @@ class HelpdeskController extends Controller
                     '> 3 days' => 0,
                 ];
 
-                foreach ($firstResponseHours as $hours) {
+                foreach ($timedTickets->whereNotNull('response_minutes') as $timedTicket) {
+                    $hours = $timedTicket->response_minutes / 60;
                     if ($hours < 1) {
                         $responseTimeCounts['< 1 hour']++;
                     } elseif ($hours < 4) {
@@ -666,7 +618,7 @@ class HelpdeskController extends Controller
             'emailTemplates', 'reportStats', 'ticketsByStatus', 'ticketsByPriority', 
             'ticketsByCategory', 'topClientsByTickets', 'monthlyTrend', 'weeklyResolved', 
             'replyComparison', 'responseTimeDistribution', 'recentTickets', 'isClient',
-            'reportFilters'
+            'reportFilters', 'reportTiming', 'timedTickets'
         ));
     }
 

@@ -12,6 +12,7 @@ use App\Models\Ticket;
 use App\Models\TicketReply;
 use App\Models\TicketStatus;
 use App\Models\User;
+use App\Services\HelpdeskTimingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -209,8 +210,39 @@ class HelpdeskReportFilterTest extends TestCase
         $response = $this->report($this->admin);
 
         $this->assertSame('5h', $response->viewData('reportStats')['avg_response_time']);
-        $this->assertSame('2d', $response->viewData('reportStats')['avg_resolution_time']);
+        $this->assertSame('1d 23h', $response->viewData('reportStats')['avg_resolution_time']);
         $this->assertSame(1, $response->viewData('responseTimeDistribution')->sum('count'));
+    }
+
+    public function test_printed_report_shows_detailed_times_and_waiting_tickets(): void
+    {
+        $start = now()->subDays(2);
+        $answered = $this->makeTicket($this->orgA, $this->projectA1, ['subject' => 'Answered one', 'created_at' => $start, 'resolved_at' => $start->copy()->addMinutes(1640)]);
+        $this->makeReply($answered, $this->admin, $start->copy()->addMinutes(135));
+        $this->makeTicket($this->orgA, null, ['subject' => 'Nobody replied', 'created_at' => now()->subMinutes(200)]);
+        $this->makeTicket($this->orgB, $this->projectB, ['subject' => 'Other organization']);
+
+        $response = $this->report($this->admin, ['organization_id' => $this->orgA->id]);
+        $timing = $response->viewData('reportTiming');
+
+        $this->assertSame(['Nobody replied'], $timing['waiting']->pluck('subject')->all());
+        $this->assertSame(1, $timing['durations'][0]['count']);
+        $response->assertSee('Helpdesk report: Org Alpha')->assertSee('2h 15m')->assertSee('1d 3h 20m')
+            ->assertSee('3h 20m')->assertDontSee('Other organization');
+    }
+
+    public function test_report_renders_without_tickets(): void
+    {
+        $this->report($this->admin)->assertSee('No tickets match this report.');
+    }
+
+    public function test_durations_are_written_as_days_hours_and_minutes(): void
+    {
+        $cases = [[null, '-'], [0.4, '< 1m'], [42, '42m'], [60, '1h'], [135, '2h 15m'], [1440, '1d'], [1640, '1d 3h 20m'], [1439.7, '1d']];
+
+        foreach ($cases as [$minutes, $expected]) {
+            $this->assertSame($expected, HelpdeskTimingService::format($minutes));
+        }
     }
 
     public function test_assigning_a_ticket_updates_both_status_fields(): void
