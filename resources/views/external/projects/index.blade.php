@@ -31,6 +31,17 @@
                        class="w-full px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500"
                        style="font-family: Poppins, sans-serif; min-height: 32px;">
             </div>
+            @if($isStaff)
+            <select name="organization_id" onchange="this.form.submit()" aria-label="Filter by organization" class="px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500" style="font-family: Poppins, sans-serif; min-height: 32px; width: 220px; max-width: 100%;">
+                <option value="">All Organizations</option>
+                @foreach($organizations as $organization)
+                <option value="{{ $organization->id }}" @selected(request('organization_id') == $organization->id)>{{ $organization->name }} ({{ $organization->projects_count }})</option>
+                @endforeach
+                @if($withoutOrganization > 0)
+                <option value="none" @selected(request('organization_id') === 'none')>No organization ({{ $withoutOrganization }})</option>
+                @endif
+            </select>
+            @endif
             <select name="status" class="px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500 min-w-[120px]" style="font-family: Poppins, sans-serif; min-height: 32px;">
                 <option value="">All Status</option>
                 <option value="active" {{ request('status') == 'active' ? 'selected' : '' }}>Active</option>

@@ -54,18 +54,24 @@ class ProjectController extends Controller
 
         // Organization filter (staff only)
         if ($isStaff && $request->filled('organization_id')) {
-            $query->where('organization_id', $request->organization_id);
+            if ($request->organization_id === 'none') {
+                $query->whereNull('organization_id');
+            } else {
+                $query->where('organization_id', (int) $request->organization_id);
+            }
         }
 
-        $projects = $query->withCount('assets')->latest()->paginate(\App\Models\SystemSetting::paginationSize());
+        $projects = $query->withCount('assets')->latest()->paginate(\App\Models\SystemSetting::paginationSize())->withQueryString();
 
         // Get organizations for filter dropdown (staff only)
-        $organizations = $isStaff ? Organization::active()->orderBy('name')->get() : collect();
+        // Only those with projects, inactive ones included, so every choice finds something
+        $organizations = $isStaff ? Organization::has('projects')->withCount('projects')->orderBy('name')->get() : collect();
+        $withoutOrganization = $isStaff ? Project::whereNull('organization_id')->count() : 0;
 
         // For backward compatibility with views
         $client = $this->getClientForUser();
 
-        return view('external.projects.index', compact('projects', 'organizations', 'client', 'isStaff', 'isClient'));
+        return view('external.projects.index', compact('projects', 'organizations', 'withoutOrganization', 'client', 'isStaff', 'isClient'));
     }
 
     public function create()

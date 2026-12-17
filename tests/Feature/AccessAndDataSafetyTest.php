@@ -106,6 +106,26 @@ class AccessAndDataSafetyTest extends TestCase
             ->assertOk()->assertSee('Majlis Daerah Alpha');
     }
 
+    public function test_project_list_filters_by_organization(): void
+    {
+        Project::create(['name' => 'Orphan Project', 'status' => 'active']);
+        $this->actingAs($this->admin);
+        $names = fn (string $query) => $this->get("/external/projects?{$query}")->assertOk()->viewData('projects')->pluck('name')->sort()->values()->all();
+
+        $this->assertSame(['Mine', 'Orphan Project', 'Other'], $names(''));
+        $this->assertSame(['Mine'], $names("organization_id={$this->mine->organization_id}"));
+        $this->assertSame(['Orphan Project'], $names('organization_id=none'));
+        $this->assertSame([], $names("organization_id={$this->mine->organization_id}&status=completed"));
+        $this->get('/external/projects')->assertSee('Majlis Daerah Alpha (1)')->assertSee('No organization (1)');
+
+        // The choice must survive moving to page 2
+        $url = $this->get("/external/projects?organization_id={$this->mine->organization_id}")->viewData('projects')->url(2);
+        $this->assertStringContainsString('organization_id=', $url);
+
+        $this->actingAs($this->client)->get("/external/projects?organization_id={$this->other->organization_id}")
+            ->assertOk()->assertDontSee('All Organizations')->assertDontSee('Majlis Daerah Beta');
+    }
+
     public function test_old_projects_still_show_their_old_client(): void
     {
         $old = Client::create(['name' => 'Legacy Sdn Bhd']);
