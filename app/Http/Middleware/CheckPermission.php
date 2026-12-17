@@ -21,6 +21,14 @@ class CheckPermission
             return redirect()->route('login');
         }
         
+        // Routes with their own rule
+        $routeRule = config('permissions.route_permissions', [])[$request->route()?->getName() ?? ''] ?? null;
+        if (!$module && $routeRule !== null) {
+            return $this->satisfiesRule($user, $routeRule)
+                ? $next($request)
+                : $this->deny($request, 'this action');
+        }
+
         // Auto-detect module and action from route if not provided
         if (!$module || !$action) {
             [$detectedModule, $detectedAction] = $this->detectFromRoute($request);
@@ -28,9 +36,12 @@ class CheckPermission
             $action = $action ?? $detectedAction;
         }
         
-        // If we still can't determine module/action, allow the request
+        // Refuse what cannot be matched to a permission. Allowing it once left
+        // log deletion, IP bans and bulk delete open to every signed-in user.
         if (!$module || !$action) {
-            return $next($request);
+            \Log::warning('Route has no permission rule', ['route' => $request->route()?->getName()]);
+
+            return $this->deny($request, 'this page');
         }
         
         // Client users (role "Client") have implicit access to helpdesk tickets and reports
@@ -51,21 +62,52 @@ class CheckPermission
         }
         
         if (!$hasPermission) {
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'error' => 'Unauthorized',
-                    'message' => 'You do not have permission to perform this action.',
-                ], 403);
-            }
-            
             // Get module label for error message
             $moduleLabels = config('permissions.modules', []);
             $moduleLabel = $moduleLabels[$module] ?? ucfirst(str_replace('_', ' ', $module));
             
-            return redirect()->back()->with('error', "You do not have permission to access {$moduleLabel}.");
+            return $this->deny($request, $moduleLabel);
         }
         
         return $next($request);
+    }
+
+    protected function deny(Request $request, string $what): Response
+    {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'error' => 'Unauthorized',
+                'message' => 'You do not have permission to perform this action.',
+            ], 403);
+        }
+
+        // Everyone lands on the dashboard after login. Sending them "back" from it
+        // returns to the login page, which forwards here again, forever.
+        if ($request->routeIs('dashboard', 'dashboard.index')) {
+            return $request->user()->isClientUser()
+                ? redirect()->route('helpdesk.index')
+                : redirect()->route('profile.index');
+        }
+
+        return redirect()->back()->with('error', "You do not have permission to access {$what}.");
+    }
+
+    /** True when the user meets any one of the listed requirements. */
+    protected function satisfiesRule($user, array $rule): bool
+    {
+        foreach ($rule as $requirement) {
+            $met = match ($requirement) {
+                '@any' => true,
+                '@administrator' => $user->role?->is_active && $user->role->name === 'Administrator',
+                default => $user->hasPermission($requirement),
+            };
+
+            if ($met) {
+                return true;
+            }
+        }
+
+        return false;
     }
     
     /**
@@ -125,7 +167,13 @@ class CheckPermission
             if (str_starts_with($routeName, $prefix . '.') || $routeName === $prefix) {
                 // Check if this module has tab-based sub-modules
                 if (isset($tabMapping[$prefix])) {
-                    $tab = $request->query('tab');
+                    // Only the index page is chosen by ?tab=. For everything else the
+                    // route itself says what is being changed; trusting the query
+                    // string let one sub-module's permission act on another.
+                    $isIndex = $routeName === $prefix || $routeName === $prefix . '.index';
+                    $tab = $isIndex
+                        ? $request->query('tab')
+                        : $this->tabFromRoute($prefix, $routeName, $route->parameter('type'), $tabMapping[$prefix]);
                     
                     // If no tab specified, return parent module to allow checkSubModuleAccess to work
                     if (!$tab) {
@@ -152,13 +200,34 @@ class CheckPermission
     }
     
     /**
+     * Which sub-module a non-index route belongs to, e.g.
+     * settings.integrations.email.update -> email.
+     */
+    protected function tabFromRoute(string $prefix, string $routeName, $type, array $tabs): ?string
+    {
+        $segment = explode('.', substr($routeName, strlen($prefix) + 1))[0];
+
+        // .../{type}/{id}/toggle-status carries the sub-module in the URL
+        $candidates = $segment === 'toggle-status' ? [$type] : [$segment, $segment . 's'];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && isset($tabs[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        // helpdesk.store, helpdesk.show, helpdesk.reply ... are about tickets
+        return $prefix === 'helpdesk' ? 'tickets' : null;
+    }
+
+    /**
      * Check if user has access to any sub-module of a parent module
      * This handles cases like 'helpdesk' checking 'helpdesk_tickets', 'helpdesk_templates', etc.
      * Also handles tab-based modules like 'settings.integrations' checking all integration tabs
      */
     protected function checkSubModuleAccess($user, string $module, string $action): bool
     {
-        $permissions = $user->role?->permissions ?? [];
+        $permissions = $user->role?->is_active ? ($user->role->permissions ?? []) : [];
         
         if (!is_array($permissions)) {
             return false;

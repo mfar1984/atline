@@ -461,5 +461,59 @@ return [
         'file' => 'view', // For download file
         'download' => 'view', // For download
         'progress' => 'view', // For progress check
+
+        'bulk-store' => 'create',
+        'download-template' => 'create',
+        'bulk-delete' => 'delete',
+        'force-delete' => 'delete',
+        'fields' => 'view',
+        'generate-id' => 'view',
+        'toggle-status' => 'update',
+        'toggle-active' => 'update',
+        'set-default' => 'update',
+        'update-branding' => 'update',
+        'test' => 'update',
+        'restore' => 'update',
+        'revoke' => 'delete',
+        'ban-details' => 'view',
+        'verify-serial' => 'create',
+        'reply' => 'view', // Whoever may open a ticket may answer it
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Routes That Need Their Own Rule
+    |--------------------------------------------------------------------------
+    | Any one of the listed permissions is enough.
+    |   '@administrator'  Administrator role only
+    |   '@any'            every signed-in user
+    |
+    | A route behind the permission middleware that resolves to nothing, here or
+    | above, is refused. RoutePermissionTest fails when a new route is missed.
+    */
+    'route_permissions' => [
+        // A vault belongs to the user opening it; these only touch their own.
+        'internal.credentials.initialize' => ['internal_credentials.view'],
+        'internal.credentials.verify-pin' => ['internal_credentials.view'],
+        'internal.credentials.encrypted-data' => ['internal_credentials.view'],
+        'internal.credentials.current-pin' => ['internal_credentials.view'],
+
+        // Returning is allowed to anyone who can see checkouts; the controller
+        // limits it to assets they took out themselves.
+        'internal.inventory.checkout' => ['internal_inventory_checkout.create'],
+        'internal.inventory.checkin' => ['internal_inventory_checkout.view'],
+        'internal.inventory.movement.print' => ['internal_inventory_checkout.view', 'internal_inventory_movements.view'],
+
+        'external.settings.clients.approve' => ['@administrator'],
+        'external.settings.clients.reject' => ['@administrator'],
+
+        'helpdesk.status' => ['helpdesk_tickets.update', 'helpdesk_tickets.assign'],
+
+        // The role screen has no tick box for these.
+        'settings.activity-logs.delete' => ['@administrator'],
+        'settings.activity-logs.ban-ip' => ['@administrator'],
+        'settings.activity-logs.unban' => ['@administrator'],
+        // Called from every printable page to record that it was printed.
+        'settings.activity-logs.print' => ['@any'],
     ],
 ];

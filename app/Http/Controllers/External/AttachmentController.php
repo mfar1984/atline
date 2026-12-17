@@ -30,7 +30,9 @@ class AttachmentController extends Controller
     {
         $isStaff = $this->isStaff();
         
+        // Files of a project or asset in the recycle bin are kept but not listed
         $query = Attachment::with(['attachable', 'uploader'])
+            ->whereHasMorph('attachable', [Project::class, Asset::class])
             ->orderByDesc('created_at');
 
         // Get accessible project IDs
@@ -109,26 +111,33 @@ class AttachmentController extends Controller
         return view('external.attachments.index', compact('attachments', 'projects', 'client', 'isStaff'));
     }
 
+    /**
+     * Stop anyone who may not use this attachment.
+     *
+     * Clients are limited to their own projects. Everyone also needs a permission
+     * on the attachment list or on the record the file belongs to.
+     */
+    protected function authorizeAttachment(Attachment $attachment, bool $deleting = false): void
+    {
+        $parent = $attachment->attachable;
+        abort_unless($parent instanceof Project || $parent instanceof Asset, 404);
+
+        $projectIds = $this->getAccessibleProjectIds();
+        $projectId = $parent instanceof Project ? $parent->id : $parent->project_id;
+        $module = $parent instanceof Project ? 'external_projects' : 'external_inventory';
+        $user = auth()->user();
+
+        $permitted = $deleting
+            ? $user->hasPermission('external_attachments.delete') || $user->hasPermission("{$module}.update")
+            : $user->hasPermission('external_attachments.view') || $user->hasPermission("{$module}.view");
+        $reachable = $projectIds === null || in_array($projectId, $projectIds);
+
+        abort_unless($permitted && $reachable, 403, 'You do not have permission to use this attachment.');
+    }
+
     public function download(Attachment $attachment)
     {
-        // Get accessible project IDs
-        $projectIds = $this->getAccessibleProjectIds();
-        
-        // Verify user can access this attachment
-        if ($projectIds !== null) {
-            $canAccess = false;
-            
-            if ($attachment->attachable_type === 'App\Models\Project') {
-                $canAccess = in_array($attachment->attachable_id, $projectIds);
-            } elseif ($attachment->attachable_type === 'App\Models\Asset') {
-                $asset = Asset::find($attachment->attachable_id);
-                $canAccess = $asset && in_array($asset->project_id, $projectIds);
-            }
-            
-            if (!$canAccess) {
-                abort(403, 'You do not have permission to download this attachment.');
-            }
-        }
+        $this->authorizeAttachment($attachment);
         
         // Log download activity
         try {
@@ -214,24 +223,7 @@ class AttachmentController extends Controller
 
     public function destroy(Attachment $attachment)
     {
-        // Get accessible project IDs
-        $projectIds = $this->getAccessibleProjectIds();
-        
-        // Verify user can access this attachment
-        if ($projectIds !== null) {
-            $canAccess = false;
-            
-            if ($attachment->attachable_type === 'App\Models\Project') {
-                $canAccess = in_array($attachment->attachable_id, $projectIds);
-            } elseif ($attachment->attachable_type === 'App\Models\Asset') {
-                $asset = Asset::find($attachment->attachable_id);
-                $canAccess = $asset && in_array($asset->project_id, $projectIds);
-            }
-            
-            if (!$canAccess) {
-                abort(403, 'You do not have permission to delete this attachment.');
-            }
-        }
+        $this->authorizeAttachment($attachment, true);
         
         $this->attachmentService->delete($attachment);
 

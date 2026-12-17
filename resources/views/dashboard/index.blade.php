@@ -96,7 +96,7 @@
                             <td style="padding: 12px 0;">
                                 <a href="{{ route('external.projects.show', $project) }}" style="font-size: 12px; font-weight: 500; color: #111827; text-decoration: none;">{{ Str::limit($project->name, 35) }}</a>
                             </td>
-                            <td style="padding: 12px 0;"><span style="font-size: 12px; color: #6b7280;">{{ $project->client?->name ?? '-' }}</span></td>
+                            <td style="padding: 12px 0;"><span style="font-size: 12px; color: #6b7280;">{{ $project->client_label ?? '-' }}</span></td>
                             <td style="padding: 12px 0; text-align: center;">
                                 @php
                                     $statusColors = ['active' => '#10b981', 'completed' => '#3b82f6', 'on_hold' => '#f59e0b'];

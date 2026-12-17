@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\DB;
 
 class EmployeeController extends Controller
 {
+    use \App\Traits\GuardsPrivileges;
+
     public function index(Request $request)
     {
         $query = Employee::with(['user', 'educations']);
@@ -93,11 +95,11 @@ class EmployeeController extends Controller
             'join_date' => 'nullable|date',
             'time_works' => 'nullable|string',
             // Page 5
-            'front_ic' => 'nullable|file|max:5120',
-            'back_ic' => 'nullable|file|max:5120',
-            'resume' => 'nullable|file|max:5120',
-            'certificate' => 'nullable|file|max:5120',
-            'offer_letter' => 'nullable|file|max:5120',
+            'front_ic' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'back_ic' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'resume' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'certificate' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'offer_letter' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
             // Page 6
             'create_account' => 'nullable|boolean',
             'link_existing_user' => 'nullable|boolean',
@@ -117,6 +119,9 @@ class EmployeeController extends Controller
             'password' => 'nullable|required_if:create_account,1|string|min:6',
             'role_id' => 'nullable|exists:roles,id',
         ]);
+
+        $this->guardRoleAssignment($validated['role_id'] ?? null);
+        $this->guardAccount($request->existing_user_id ? User::find($request->existing_user_id) : null);
 
         DB::beginTransaction();
         try {
@@ -281,11 +286,11 @@ class EmployeeController extends Controller
             'existing_educations' => 'nullable|array',
             'deleted_educations' => 'nullable|string',
             // Attachments
-            'front_ic' => 'nullable|file|max:5120',
-            'back_ic' => 'nullable|file|max:5120',
-            'resume' => 'nullable|file|max:5120',
-            'certificate' => 'nullable|file|max:5120',
-            'offer_letter' => 'nullable|file|max:5120',
+            'front_ic' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'back_ic' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'resume' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'certificate' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
+            'offer_letter' => 'nullable|file|mimes:pdf,jpg,jpeg,png,webp,doc,docx|max:5120',
             // Account
             'create_account' => 'nullable|boolean',
             'link_existing_user' => 'nullable|boolean',
@@ -306,6 +311,13 @@ class EmployeeController extends Controller
             'password' => 'nullable|string|min:6',
             'role_id' => 'nullable|exists:roles,id',
         ]);
+
+        // Their own profile details stay editable; only the login is protected.
+        if ($request->filled('password') || ($employee->user && (int) ($validated['role_id'] ?? 0) !== (int) $employee->user->role_id)) {
+            $this->guardAccount($employee->user);
+        }
+        $this->guardRoleAssignment($employee->user?->role_id == ($validated['role_id'] ?? null) ? null : ($validated['role_id'] ?? null));
+        $this->guardAccount(!$employee->user && $request->existing_user_id ? User::find($request->existing_user_id) : null);
 
         DB::beginTransaction();
         try {
@@ -436,11 +448,7 @@ class EmployeeController extends Controller
             \Log::error('Activity logging failed: ' . $e->getMessage());
         }
         
-        // Delete attachments from storage
-        foreach ($employee->attachments as $attachment) {
-            Storage::disk('public')->delete($attachment->file_path);
-        }
-        
+        // Documents stay until the employee is permanently deleted; see Employee::booted().
         $employee->delete();
 
         return redirect()->route('internal.employee.index')

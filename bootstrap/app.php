@@ -20,6 +20,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'external.api' => \App\Http\Middleware\ExternalApiAuth::class,
         ]);
         
+        // Deactivating an account also ends sessions that are already open.
+        $middleware->web(append: [
+            \App\Http\Middleware\EnsureAccountIsActive::class,
+        ]);
+
         // Trust all proxies for ngrok
         $middleware->trustProxies(at: '*');
         

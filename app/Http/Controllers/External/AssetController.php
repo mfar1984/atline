@@ -264,6 +264,8 @@ class AssetController extends Controller
             }
         }
         
+        $request->validate(['attachment_files.*' => $this->attachmentService->uploadRules()]);
+
         $oldValues = $inventory->only(['status', 'location_id', 'assigned_to', 'department']);
         
         // Handle specs (dynamic fields)
@@ -312,11 +314,7 @@ class AssetController extends Controller
             \Log::error('Activity logging failed: ' . $e->getMessage());
         }
         
-        // Delete all attachments first
-        foreach ($inventory->attachments as $attachment) {
-            $this->attachmentService->delete($attachment);
-        }
-
+        // Attachments stay until the asset is permanently deleted; see Asset::booted().
         $inventory->delete();
 
         return redirect()->route('external.inventory.index')
@@ -337,7 +335,7 @@ class AssetController extends Controller
         $projectIds = $this->getAccessibleProjectIds();
 
         // Get assets that belong to accessible projects
-        $query = Asset::with(['project', 'attachments'])->whereIn('id', $ids);
+        $query = Asset::with('project')->whereIn('id', $ids);
         if ($projectIds !== null) {
             $query->whereIn('project_id', $projectIds);
         }
@@ -354,10 +352,6 @@ class AssetController extends Controller
                 ActivityLogService::logDelete($asset, 'external_inventory', "Bulk deleted asset {$asset->asset_tag}");
             } catch (\Exception $e) {
                 \Log::error('Activity logging failed: ' . $e->getMessage());
-            }
-
-            foreach ($asset->attachments as $attachment) {
-                $this->attachmentService->delete($attachment);
             }
 
             $asset->delete();

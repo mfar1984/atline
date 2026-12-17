@@ -34,9 +34,9 @@
 
                 <div class="mb-6">
                     <label class="block text-gray-700 mb-2" style="font-size: 11px;">Authentication Code</label>
-                    <input type="text" name="code" maxlength="6" pattern="[0-9A-Za-z]{6,}" required autofocus
+                    <input type="text" name="code" maxlength="17" pattern="[0-9]{6}|[0-9A-Za-z]{8}-[0-9A-Za-z]{8}" required autofocus
                            class="w-full px-4 py-3 border border-gray-300 rounded text-center tracking-widest focus:outline-none focus:border-blue-500"
-                           style="font-size: 18px; font-family: monospace; letter-spacing: 0.5em;"
+                           style="font-size: 18px; font-family: monospace; letter-spacing: 0.2em;"
                            placeholder="000000"
                            autocomplete="one-time-code">
                     <p class="text-gray-400 mt-2 text-center" style="font-size: 11px;">

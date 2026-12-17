@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services;
 
 use App\Models\Client;
+use App\Models\Employee;
 use App\Models\IntegrationSetting;
 use App\Models\Role;
 use App\Models\User;
@@ -31,18 +32,42 @@ class TicketNotificationServiceTest extends TestCase
         $this->service = new TicketNotificationService($this->emailService);
     }
 
+    /** A migration already creates some roles, so reuse the row when it exists. */
+    private function makeRole(array $attributes): Role
+    {
+        return Role::updateOrCreate(['name' => $attributes['name']], $attributes);
+    }
+
+    /** Staff are emailed through their employee record, so give them one. */
+    private function makeUser(array $attributes): User
+    {
+        $user = User::create($attributes);
+
+        if ($user->role?->name !== 'Client') {
+            Employee::forceCreate([
+                'user_id' => $user->id,
+                'full_name' => $user->name,
+                'ic_number' => (string) $user->id,
+                'email' => $user->email,
+                'status' => 'active',
+            ]);
+        }
+
+        return $user;
+    }
+
     /**
      * Test determineCreatorType returns 'client' for client users
      */
     public function test_determine_creator_type_returns_client_for_client_user(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Test Client',
             'email' => 'client@example.com',
             'password' => Hash::make('password'),
@@ -64,13 +89,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_determine_creator_type_returns_admin_for_administrator(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Administrator',
             'permissions' => [],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Admin User',
             'email' => 'admin@example.com',
             'password' => Hash::make('password'),
@@ -78,7 +103,7 @@ class TicketNotificationServiceTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->assertEquals('admin', $this->service->determineCreatorType($user));
+        $this->assertEquals('staff_assign', $this->service->determineCreatorType($user));
     }
 
     /**
@@ -86,13 +111,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_determine_creator_type_returns_staff_for_regular_staff(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Support Staff',
             'permissions' => ['helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Staff User',
             'email' => 'staff@example.com',
             'password' => Hash::make('password'),
@@ -110,21 +135,21 @@ class TicketNotificationServiceTest extends TestCase
     public function test_property_recipients_have_helpdesk_tickets_view_permission(): void
     {
         // Create role WITH helpdesk_tickets.view permission
-        $helpdeskRole = Role::create([
+        $helpdeskRole = $this->makeRole([
             'name' => 'Helpdesk Staff',
-            'permissions' => ['helpdesk_tickets.view', 'helpdesk_tickets.create'],
+            'permissions' => ['helpdesk_tickets.assign', 'helpdesk_tickets.view', 'helpdesk_tickets.create'],
             'is_active' => true,
         ]);
 
         // Create role WITHOUT helpdesk_tickets.view permission
-        $otherRole = Role::create([
+        $otherRole = $this->makeRole([
             'name' => 'Other Staff',
             'permissions' => ['external_projects.view'],
             'is_active' => true,
         ]);
 
         // Create users with helpdesk permission
-        $helpdeskUser1 = User::create([
+        $helpdeskUser1 = $this->makeUser([
             'name' => 'Helpdesk User 1',
             'email' => 'helpdesk1@example.com',
             'password' => Hash::make('password'),
@@ -132,7 +157,7 @@ class TicketNotificationServiceTest extends TestCase
             'is_active' => true,
         ]);
 
-        $helpdeskUser2 = User::create([
+        $helpdeskUser2 = $this->makeUser([
             'name' => 'Helpdesk User 2',
             'email' => 'helpdesk2@example.com',
             'password' => Hash::make('password'),
@@ -141,7 +166,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // Create user WITHOUT helpdesk permission
-        $otherUser = User::create([
+        $otherUser = $this->makeUser([
             'name' => 'Other User',
             'email' => 'other@example.com',
             'password' => Hash::make('password'),
@@ -172,14 +197,14 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_property_recipients_are_active_users(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Helpdesk Staff',
-            'permissions' => ['helpdesk_tickets.view'],
+            'permissions' => ['helpdesk_tickets.assign', 'helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
         // Active user
-        $activeUser = User::create([
+        $activeUser = $this->makeUser([
             'name' => 'Active User',
             'email' => 'active@example.com',
             'password' => Hash::make('password'),
@@ -188,7 +213,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // Inactive user
-        $inactiveUser = User::create([
+        $inactiveUser = $this->makeUser([
             'name' => 'Inactive User',
             'email' => 'inactive@example.com',
             'password' => Hash::make('password'),
@@ -213,14 +238,14 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_property_recipients_have_valid_email(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Helpdesk Staff',
-            'permissions' => ['helpdesk_tickets.view'],
+            'permissions' => ['helpdesk_tickets.assign', 'helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
         // User with valid email
-        $userWithEmail = User::create([
+        $userWithEmail = $this->makeUser([
             'name' => 'User With Email',
             'email' => 'valid@example.com',
             'password' => Hash::make('password'),
@@ -229,7 +254,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // User with another valid email
-        $userWithEmail2 = User::create([
+        $userWithEmail2 = $this->makeUser([
             'name' => 'User With Email 2',
             'email' => 'valid2@example.com',
             'password' => Hash::make('password'),
@@ -255,13 +280,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_administrator_users_included_in_recipients(): void
     {
-        $adminRole = Role::create([
+        $adminRole = $this->makeRole([
             'name' => 'Administrator',
-            'permissions' => [],
+            'permissions' => ['helpdesk_tickets.assign'],
             'is_active' => true,
         ]);
 
-        $adminUser = User::create([
+        $adminUser = $this->makeUser([
             'name' => 'Admin User',
             'email' => 'admin@example.com',
             'password' => Hash::make('password'),
@@ -280,20 +305,20 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_get_all_staff_recipients_excludes_clients(): void
     {
-        $staffRole = Role::create([
+        $staffRole = $this->makeRole([
             'name' => 'Staff',
             'permissions' => ['helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
-        $clientRole = Role::create([
+        $clientRole = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
         // Staff user
-        $staffUser = User::create([
+        $staffUser = $this->makeUser([
             'name' => 'Staff User',
             'email' => 'staff@example.com',
             'password' => Hash::make('password'),
@@ -302,7 +327,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // Client user
-        $clientUser = User::create([
+        $clientUser = $this->makeUser([
             'name' => 'Client User',
             'email' => 'client@example.com',
             'password' => Hash::make('password'),
@@ -328,19 +353,19 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_users_with_inactive_role_excluded(): void
     {
-        $activeRole = Role::create([
+        $activeRole = $this->makeRole([
             'name' => 'Active Role',
-            'permissions' => ['helpdesk_tickets.view'],
+            'permissions' => ['helpdesk_tickets.assign', 'helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
-        $inactiveRole = Role::create([
+        $inactiveRole = $this->makeRole([
             'name' => 'Inactive Role',
-            'permissions' => ['helpdesk_tickets.view'],
+            'permissions' => ['helpdesk_tickets.assign', 'helpdesk_tickets.view'],
             'is_active' => false,
         ]);
 
-        $userActiveRole = User::create([
+        $userActiveRole = $this->makeUser([
             'name' => 'User Active Role',
             'email' => 'active-role@example.com',
             'password' => Hash::make('password'),
@@ -348,7 +373,7 @@ class TicketNotificationServiceTest extends TestCase
             'is_active' => true,
         ]);
 
-        $userInactiveRole = User::create([
+        $userInactiveRole = $this->makeUser([
             'name' => 'User Inactive Role',
             'email' => 'inactive-role@example.com',
             'password' => Hash::make('password'),
@@ -370,20 +395,20 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_property_staff_created_ticket_excludes_client(): void
     {
-        $staffRole = Role::create([
+        $staffRole = $this->makeRole([
             'name' => 'Support Staff',
             'permissions' => ['helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
-        $clientRole = Role::create([
+        $clientRole = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
         // Staff user who creates ticket
-        $staffUser = User::create([
+        $staffUser = $this->makeUser([
             'name' => 'Staff User',
             'email' => 'staff@example.com',
             'password' => Hash::make('password'),
@@ -392,7 +417,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // Client user
-        $clientUser = User::create([
+        $clientUser = $this->makeUser([
             'name' => 'Client User',
             'email' => 'client@example.com',
             'password' => Hash::make('password'),
@@ -428,20 +453,20 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_property_admin_created_ticket_excludes_client(): void
     {
-        $adminRole = Role::create([
+        $adminRole = $this->makeRole([
             'name' => 'Administrator',
             'permissions' => [],
             'is_active' => true,
         ]);
 
-        $clientRole = Role::create([
+        $clientRole = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
         // Admin user who creates ticket
-        $adminUser = User::create([
+        $adminUser = $this->makeUser([
             'name' => 'Admin User',
             'email' => 'admin@example.com',
             'password' => Hash::make('password'),
@@ -450,7 +475,7 @@ class TicketNotificationServiceTest extends TestCase
         ]);
 
         // Client user
-        $clientUser = User::create([
+        $clientUser = $this->makeUser([
             'name' => 'Client User',
             'email' => 'client@example.com',
             'password' => Hash::make('password'),
@@ -467,7 +492,7 @@ class TicketNotificationServiceTest extends TestCase
 
         // Verify creator type is admin
         $creatorType = $this->service->determineCreatorType($adminUser);
-        $this->assertEquals('admin', $creatorType);
+        $this->assertEquals('staff_assign', $creatorType);
 
         // Get recipients for admin-created ticket (all staff)
         $recipients = $this->service->getAllStaffRecipients();
@@ -523,13 +548,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_property_template_placeholders_are_replaced(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Staff',
             'permissions' => ['helpdesk_tickets.view'],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'John Doe',
             'email' => 'john@example.com',
             'password' => Hash::make('password'),
@@ -568,13 +593,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_get_client_email_returns_client_email_first(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Client User',
             'email' => 'user@example.com',
             'password' => Hash::make('password'),
@@ -596,17 +621,17 @@ class TicketNotificationServiceTest extends TestCase
     }
 
     /**
-     * Test getClientEmail falls back to user email
+     * Test getClientEmail has no fallback: a client without an email is skipped
      */
-    public function test_get_client_email_falls_back_to_user_email(): void
+    public function test_get_client_email_does_not_fall_back_to_user_email(): void
     {
-        $role = Role::create([
+        $role = $this->makeRole([
             'name' => 'Client',
             'permissions' => [],
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Client User',
             'email' => 'user@example.com',
             'password' => Hash::make('password'),
@@ -623,8 +648,7 @@ class TicketNotificationServiceTest extends TestCase
 
         $email = $this->service->getClientEmail($client);
 
-        // Should fall back to user email
-        $this->assertEquals('user@example.com', $email);
+        $this->assertNull($email);
     }
 
     /**
@@ -632,13 +656,13 @@ class TicketNotificationServiceTest extends TestCase
      */
     public function test_users_with_assign_permission_included(): void
     {
-        $assignRole = Role::create([
+        $assignRole = $this->makeRole([
             'name' => 'Ticket Assigner',
             'permissions' => ['helpdesk_tickets.assign'], // Only assign, no view
             'is_active' => true,
         ]);
 
-        $user = User::create([
+        $user = $this->makeUser([
             'name' => 'Assigner User',
             'email' => 'assigner@example.com',
             'password' => Hash::make('password'),

@@ -5,10 +5,36 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Models\Role;
 use App\Services\ActivityLogService;
+use App\Traits\GuardsPrivileges;
 use Illuminate\Http\Request;
 
 class RoleController extends Controller
 {
+    use GuardsPrivileges;
+
+    /** These two names are checked in code, so renaming one would break access. */
+    private const SYSTEM_ROLES = ['Administrator', 'Client'];
+
+    /**
+     * Someone who is not an Administrator may only give out permissions they
+     * already hold, and may not touch the Administrator role or their own.
+     */
+    private function guardRoleChange(array $permissions, ?Role $role = null): void
+    {
+        if ($this->actorIsAdministrator()) {
+            return;
+        }
+
+        abort_if(
+            $role && ($role->name === 'Administrator' || $role->id === auth()->user()->role_id),
+            403,
+            'Only an Administrator can change this role.'
+        );
+
+        $gained = array_diff($permissions, $role->permissions ?? [], auth()->user()->role->permissions ?? []);
+        abort_if($gained !== [], 403, 'You can only give permissions that you have yourself.');
+    }
+
     public function index(Request $request)
     {
         $query = Role::withCount('users');
@@ -57,6 +83,8 @@ class RoleController extends Controller
                 }
             }
         }
+
+        $this->guardRoleChange($permissions);
 
         $role = Role::create([
             'name' => $validated['name'],
@@ -116,6 +144,15 @@ class RoleController extends Controller
             }
         }
 
+        $this->guardRoleChange($permissions, $role);
+
+        if (in_array($role->name, self::SYSTEM_ROLES, true) && $validated['name'] !== $role->name) {
+            return back()->withInput()->with('error', "The {$role->name} role is used by the system and cannot be renamed.");
+        }
+        if ($role->name === 'Administrator' && ! $validated['is_active']) {
+            return back()->withInput()->with('error', 'The Administrator role cannot be deactivated.');
+        }
+
         $role->update([
             'name' => $validated['name'],
             'description' => $validated['description'],
@@ -138,6 +175,11 @@ class RoleController extends Controller
         if (!$role->canBeDeleted()) {
             return redirect()->route('settings.roles.index')
                 ->with('error', 'Cannot delete role. It is assigned to users.');
+        }
+
+        if (in_array($role->name, self::SYSTEM_ROLES, true)) {
+            return redirect()->route('settings.roles.index')
+                ->with('error', "The {$role->name} role is used by the system and cannot be deleted.");
         }
 
         $roleName = $role->name;

@@ -894,8 +894,8 @@ class IntegrationController extends Controller
     {
         // Log the received webhook for debugging
         \Illuminate\Support\Facades\Log::info('Webhook received', [
-            'payload' => $request->all(),
-            'headers' => $request->headers->all(),
+            'ip' => $request->ip(),
+            'payload' => \Illuminate\Support\Str::limit($request->getContent(), 2000),
         ]);
 
         return response()->json([

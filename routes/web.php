@@ -12,7 +12,7 @@ use App\Http\Controllers\External\ReportController;
 use App\Http\Controllers\AttachmentController;
 
 // Webhook receiver endpoint (public, no auth required)
-Route::post('/webhook/receive', [\App\Http\Controllers\Settings\IntegrationController::class, 'receiveWebhook'])->name('webhook.receive');
+Route::post('/webhook/receive', [\App\Http\Controllers\Settings\IntegrationController::class, 'receiveWebhook'])->middleware('throttle:30,1')->name('webhook.receive');
 
 // Guest routes with rate limiting protection
 Route::middleware('guest')->group(function () {
@@ -65,6 +65,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/credentials', [\App\Http\Controllers\Internal\CredentialController::class, 'index'])->name('credentials.index');
         Route::get('/credentials/create', [\App\Http\Controllers\Internal\CredentialController::class, 'create'])->name('credentials.create');
         Route::post('/credentials', [\App\Http\Controllers\Internal\CredentialController::class, 'store'])->name('credentials.store');
+        Route::get('/credentials/current-pin', [\App\Http\Controllers\Internal\CredentialController::class, 'getCurrentPin'])->name('credentials.current-pin');
         Route::get('/credentials/{credential}', [\App\Http\Controllers\Internal\CredentialController::class, 'show'])->name('credentials.show');
         Route::get('/credentials/{credential}/edit', [\App\Http\Controllers\Internal\CredentialController::class, 'edit'])->name('credentials.edit');
         Route::put('/credentials/{credential}', [\App\Http\Controllers\Internal\CredentialController::class, 'update'])->name('credentials.update');
@@ -72,7 +73,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/credentials/initialize', [\App\Http\Controllers\Internal\CredentialController::class, 'initializeVault'])->name('credentials.initialize');
         Route::post('/credentials/verify-pin', [\App\Http\Controllers\Internal\CredentialController::class, 'verifyPin'])->name('credentials.verify-pin');
         Route::get('/credentials/{credential}/encrypted-data', [\App\Http\Controllers\Internal\CredentialController::class, 'getEncryptedData'])->name('credentials.encrypted-data');
-        Route::get('/credentials/current-pin', [\App\Http\Controllers\Internal\CredentialController::class, 'getCurrentPin'])->name('credentials.current-pin');
         
         // Download
         Route::get('/download', [\App\Http\Controllers\Internal\DownloadController::class, 'index'])->name('download.index');

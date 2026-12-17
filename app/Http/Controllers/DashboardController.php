@@ -19,6 +19,12 @@ class DashboardController extends Controller
 {
     public function index()
     {
+        // This page shows company-wide totals, employees and every project. Clients
+        // only ever see their own projects, so they go to their tickets instead.
+        if (auth()->user()->isClientUser()) {
+            return redirect()->route('helpdesk.index');
+        }
+
         // External Stats
         $externalStats = [
             'total_projects' => Project::count(),
@@ -67,7 +73,7 @@ class DashboardController extends Controller
 
         // Assets by Category (External)
         $assetsByCategory = Category::withCount('assets')
-            ->having('assets_count', '>', 0)
+            ->has('assets')
             ->orderBy('assets_count', 'desc')
             ->take(5)
             ->get()
@@ -75,7 +81,7 @@ class DashboardController extends Controller
 
         // Internal Assets by Category
         $internalAssetsByCategory = InternalCategory::withCount('assets')
-            ->having('assets_count', '>', 0)
+            ->has('assets')
             ->orderBy('assets_count', 'desc')
             ->take(5)
             ->get()

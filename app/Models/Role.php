@@ -34,6 +34,9 @@ class Role extends Model
      */
     public function hasPermission(string $permission): bool
     {
+        if (!$this->is_active) {
+            return false;
+        }
         if (!is_array($this->permissions)) {
             return false;
         }
@@ -46,6 +49,9 @@ class Role extends Model
      */
     public function hasModuleAccess(string $module): bool
     {
+        if (!$this->is_active) {
+            return false;
+        }
         if (!is_array($this->permissions)) {
             return false;
         }

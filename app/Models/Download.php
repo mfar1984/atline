@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AttachmentService;
 use App\Traits\RecycleBin;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -30,6 +31,15 @@ class Download extends Model
         'upload_progress' => 'integer',
         'download_count' => 'integer',
     ];
+
+    protected static function booted(): void
+    {
+        static::forceDeleted(function (self $download) {
+            if ($download->storage_path) {
+                app(AttachmentService::class)->deleteR2Object($download->storage_path);
+            }
+        });
+    }
 
     public function uploader()
     {

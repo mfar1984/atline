@@ -78,6 +78,44 @@ class AttachmentService
     }
 
     /**
+     * Validation rules for an uploaded attachment.
+     *
+     * Follows the allowed types and size in System Configuration. Files that a
+     * browser would run as a page are refused whatever their name says.
+     */
+    public function uploadRules(): array
+    {
+        return [
+            'nullable',
+            'file',
+            'max:' . ($this->getMaxFileSizeMB() * 1024),
+            'extensions:' . implode(',', $this->getAllowedExtensions()),
+            function (string $attribute, $file, \Closure $fail) {
+                if ($file instanceof UploadedFile && self::isActiveContent($file)) {
+                    $fail('This file type is not allowed.');
+                }
+            },
+        ];
+    }
+
+    public static function isActiveContent(UploadedFile $file): bool
+    {
+        return in_array($file->getMimeType(), [
+            'text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/x-php', 'application/x-httpd-php',
+        ], true);
+    }
+
+    /**
+     * Remove every attachment of a record that is being permanently deleted.
+     */
+    public function deleteAllFor($model): void
+    {
+        foreach ($model->attachments()->get() as $attachment) {
+            $this->delete($attachment);
+        }
+    }
+
+    /**
      * Validate file size
      */
     public function validateFileSize(UploadedFile $file): bool
@@ -233,17 +271,23 @@ class AttachmentService
      */
     protected function deleteFromR2(Attachment $attachment): void
     {
-        if (!$attachment->storage_path) {
-            return;
+        if ($attachment->storage_path) {
+            $this->deleteR2Object($attachment->storage_path);
         }
+    }
 
+    /**
+     * Delete one object from R2. Failures are logged, never thrown.
+     */
+    public function deleteR2Object(string $path): void
+    {
         try {
             $storageSetting = IntegrationSetting::where('integration_type', IntegrationSetting::TYPE_STORAGE)
                 ->where('is_active', true)
                 ->first();
 
             if (!$storageSetting) {
-                Log::warning("R2 not configured, cannot delete file: {$attachment->storage_path}");
+                Log::warning("R2 not configured, cannot delete file: {$path}");
                 return;
             }
 
@@ -251,7 +295,7 @@ class AttachmentService
             
             if (empty($credentials['account_id']) || empty($credentials['access_key_id']) || 
                 empty($credentials['secret_access_key']) || empty($credentials['bucket_name'])) {
-                Log::warning("R2 credentials incomplete, cannot delete file: {$attachment->storage_path}");
+                Log::warning("R2 credentials incomplete, cannot delete file: {$path}");
                 return;
             }
 
@@ -259,12 +303,12 @@ class AttachmentService
 
             $s3Client->deleteObject([
                 'Bucket' => $credentials['bucket_name'],
-                'Key' => $attachment->storage_path,
+                'Key' => $path,
             ]);
 
-            Log::info("Deleted R2 file: {$attachment->storage_path}");
+            Log::info("Deleted R2 file: {$path}");
         } catch (\Exception $e) {
-            Log::error("Failed to delete R2 file: {$attachment->storage_path}", [
+            Log::error("Failed to delete R2 file: {$path}", [
                 'error' => $e->getMessage()
             ]);
             // Continue with database deletion even if R2 deletion fails

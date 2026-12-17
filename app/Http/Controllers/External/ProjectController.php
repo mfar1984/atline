@@ -28,7 +28,7 @@ class ProjectController extends Controller
         $isStaff = $this->isStaff();
         $isClient = !$isStaff;
         
-        $query = Project::with(['organization', 'users']);
+        $query = Project::with(['organization', 'client', 'users']);
 
         // Apply project access filter for client users
         $this->applyProjectAccessFilter($query);
@@ -113,6 +113,7 @@ class ProjectController extends Controller
             'warranty_expiry' => 'nullable|date',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'exists:users,id',
+            'attachment_files.*' => $this->attachmentService->uploadRules(),
         ]);
 
         $project = Project::create([
@@ -236,6 +237,7 @@ class ProjectController extends Controller
             'warranty_expiry' => 'nullable|date',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'exists:users,id',
+            'attachment_files.*' => $this->attachmentService->uploadRules(),
         ]);
 
         // Contract reference is tracked so a change to the number a customer
@@ -304,14 +306,8 @@ class ProjectController extends Controller
             \Log::error('Activity logging failed: ' . $e->getMessage());
         }
 
-        // Delete all attachments first
-        foreach ($project->attachments as $attachment) {
-            $this->attachmentService->delete($attachment);
-        }
-
-        // Detach all users
-        $project->users()->detach();
-
+        // Attachments and assigned users stay until the project is permanently
+        // deleted, so restoring it from the recycle bin brings everything back.
         $project->delete();
 
         return redirect()->route('external.projects.index')

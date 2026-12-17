@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Traits\RecycleBin;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 
 class Employee extends Model
 {
@@ -35,6 +36,13 @@ class Employee extends Model
     public function educations()
     {
         return $this->hasMany(EmployeeEducation::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::forceDeleting(function (self $employee) {
+            Storage::disk('public')->delete($employee->attachments()->pluck('file_path')->filter()->all());
+        });
     }
 
     public function attachments()

@@ -2,34 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\External\AttachmentController as ExternalAttachmentController;
 use App\Models\Attachment;
-use App\Services\AttachmentService;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
-class AttachmentController extends Controller
+/**
+ * Attachment links used on the project and asset pages.
+ *
+ * Same access rules and storage handling as External > Attachments; only where the
+ * user lands after deleting differs.
+ */
+class AttachmentController extends ExternalAttachmentController
 {
-    protected AttachmentService $attachmentService;
-
-    public function __construct(AttachmentService $attachmentService)
-    {
-        $this->attachmentService = $attachmentService;
-    }
-
-    public function download(Attachment $attachment)
-    {
-        if (!Storage::disk('public')->exists($attachment->file_path)) {
-            abort(404, 'File not found');
-        }
-
-        return Storage::disk('public')->download(
-            $attachment->file_path,
-            $attachment->file_name
-        );
-    }
-
     public function destroy(Attachment $attachment)
     {
+        $this->authorizeAttachment($attachment, true);
         $this->attachmentService->delete($attachment);
 
         if (request()->wantsJson()) {

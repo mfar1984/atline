@@ -357,7 +357,7 @@
                         <span style="font-size: 11px; color: #111827; display: block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ $ticket->subject }}</span>
                     </td>
                     @if(!($isClient ?? false))
-                    <td style="padding: 12px 8px;"><span style="font-size: 11px; color: #6b7280;">{{ $ticket->client?->name ?? '-' }}</span></td>
+                    <td style="padding: 12px 8px;"><span style="font-size: 11px; color: #6b7280;">{{ $ticket->client_label ?? '-' }}</span></td>
                     @endif
                     <td style="padding: 12px 8px; text-align: center;">
                         @if($ticket->ticketPriority)

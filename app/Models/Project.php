@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AttachmentService;
 use App\Traits\RecycleBin;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -51,6 +52,24 @@ class Project extends Model
     public function client()
     {
         return $this->belongsTo(Client::class);
+    }
+
+    /**
+     * Name to show wherever a screen says "Client".
+     *
+     * The customer is the organization. client_id and client_name are only set on
+     * projects made before organizations existed.
+     */
+    public function getClientLabelAttribute(): ?string
+    {
+        return $this->organization?->name ?? $this->client?->name ?? ($this->client_name ?: null);
+    }
+
+    protected static function booted(): void
+    {
+        // Files go only when the project is gone for good, so a restore from the
+        // recycle bin brings them back.
+        static::forceDeleting(fn (self $project) => app(AttachmentService::class)->deleteAllFor($project));
     }
 
     /**

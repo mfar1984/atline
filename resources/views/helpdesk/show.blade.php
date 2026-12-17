@@ -142,14 +142,14 @@
                                 <p style="font-size: 12px !important; font-weight: 500 !important; color: #1e293b !important; margin: 0 !important; font-family: Poppins, sans-serif !important;">{{ $ticket->ticket_number }}</p>
                             </div>
                         </div>
-                        @if($ticket->client)
+                        @if($ticket->client_label)
                         <div style="display: flex !important; align-items: flex-start !important; gap: 12px !important;">
                             <div style="width: 32px !important; height: 32px !important; border-radius: 6px !important; background-color: #f1f5f9 !important; display: flex !important; align-items: center !important; justify-content: center !important; flex-shrink: 0 !important;">
                                 <span class="material-symbols-outlined" style="font-size: 18px !important; color: #64748b !important;">apartment</span>
                             </div>
                             <div style="flex: 1 !important;">
                                 <p style="font-size: 10px !important; color: #94a3b8 !important; margin: 0 0 2px 0 !important; text-transform: uppercase !important; letter-spacing: 0.5px !important;">Client</p>
-                                <p style="font-size: 12px !important; font-weight: 500 !important; color: #1e293b !important; margin: 0 !important; font-family: Poppins, sans-serif !important;">{{ $ticket->client->name }}</p>
+                                <p style="font-size: 12px !important; font-weight: 500 !important; color: #1e293b !important; margin: 0 !important; font-family: Poppins, sans-serif !important;">{{ $ticket->client_label }}</p>
                             </div>
                         </div>
                         @endif

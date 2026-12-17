@@ -260,27 +260,8 @@ class DownloadController extends Controller
 
     public function destroy(Download $download)
     {
-        if ($download->storage_path) {
-            $storageSetting = IntegrationSetting::where('integration_type', 'storage')->first();
-            
-            if ($storageSetting && $storageSetting->isConnected()) {
-                try {
-                    $credentials = $storageSetting->getDecryptedCredentials();
-                    $bucketName = $credentials['bucket_name'] ?? null;
-                    
-                    if ($credentials['account_id'] && $credentials['access_key_id'] && $credentials['secret_access_key'] && $bucketName) {
-                        $s3Client = $this->createS3Client($credentials);
-                        
-                        $s3Client->deleteObject([
-                            'Bucket' => $bucketName,
-                            'Key' => $download->storage_path,
-                        ]);
-                    }
-                } catch (\Exception $e) {
-                    \Log::error('Failed to delete from R2: ' . $e->getMessage());
-                }
-            }
-        }
+        // The file stays in R2 until the record is permanently deleted from the
+        // recycle bin; see Download::booted().
 
         // Log delete activity
         try {

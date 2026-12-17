@@ -138,6 +138,32 @@ class HelpdeskController extends Controller
     }
 
     /**
+     * Stop anyone who may not see this ticket. Used by every action on a single
+     * ticket, so replying or downloading is never looser than viewing.
+     */
+    private function authorizeTicket(Ticket $ticket): void
+    {
+        $user = Auth::user();
+
+        if ($this->isStaff()) {
+            $allowed = $this->canSeeAllTickets()
+                || $ticket->created_by === $user->id
+                || $ticket->assigned_to === $user->id
+                || $ticket->assignees()->where('user_id', $user->id)->exists();
+
+            abort_unless($allowed, 403, 'You can only view tickets you created or assigned to you.');
+
+            return;
+        }
+
+        $projectId = $ticket->asset_id ? Asset::whereKey($ticket->asset_id)->value('project_id') : null;
+        $allowed = $ticket->created_by === $user->id
+            || ($projectId && in_array($projectId, $this->getAccessibleProjectIds() ?? []));
+
+        abort_unless($allowed, 403);
+    }
+
+    /**
      * Check if user can assign tickets
      */
     private function canAssign()
@@ -293,7 +319,7 @@ class HelpdeskController extends Controller
         }
 
         $query = $this->getAccessibleTicketQuery()
-            ->with(['client', 'creator', 'assignee', 'assignees.employee', 'asset.project']);
+            ->with(['client', 'organization', 'creator', 'assignee', 'assignees.employee', 'asset.project.organization']);
 
         if ($search) {
             $query->where(function($q) use ($search) {
@@ -701,13 +727,12 @@ class HelpdeskController extends Controller
             $category = $validated['category_id'] ? TicketCategory::find($validated['category_id']) : null;
 
             $ticketData = [
-                'ticket_number' => Ticket::generateTicketNumber(),
                 'organization_id' => $asset->project->organization_id ?? null,
                 'asset_id' => $asset->id,
                 'created_by' => $user->id,
                 'subject' => $validated['subject'],
                 'description' => $validated['description'],
-                'priority' => strtolower($priority->name ?? 'medium'),
+                'priority' => Ticket::priorityColumnFor($priority),
                 'priority_id' => $validated['priority_id'],
                 'category' => $category->name ?? null,
                 'category_id' => $validated['category_id'] ?? null,
@@ -739,13 +764,12 @@ class HelpdeskController extends Controller
             }
 
             $ticketData = [
-                'ticket_number' => Ticket::generateTicketNumber(),
                 'organization_id' => $organizationId,
                 'asset_id' => $validated['asset_id'] ?? null,
                 'created_by' => $user->id,
                 'subject' => $validated['subject'],
                 'description' => $validated['description'],
-                'priority' => strtolower($priority->name ?? 'medium'),
+                'priority' => Ticket::priorityColumnFor($priority),
                 'priority_id' => $validated['priority_id'],
                 'category' => $category->name ?? null,
                 'category_id' => $validated['category_id'] ?? null,
@@ -766,13 +790,12 @@ class HelpdeskController extends Controller
             $category = $validated['category_id'] ? TicketCategory::find($validated['category_id']) : null;
 
             $ticketData = [
-                'ticket_number' => Ticket::generateTicketNumber(),
                 'organization_id' => null,
                 'asset_id' => null,
                 'created_by' => $user->id,
                 'subject' => $validated['subject'],
                 'description' => $validated['description'],
-                'priority' => strtolower($priority->name ?? 'medium'),
+                'priority' => Ticket::priorityColumnFor($priority),
                 'priority_id' => $validated['priority_id'],
                 'category' => $category->name ?? null,
                 'category_id' => $validated['category_id'] ?? null,
@@ -781,7 +804,7 @@ class HelpdeskController extends Controller
             ];
         }
 
-        $ticket = Ticket::create($ticketData);
+        $ticket = Ticket::createWithNumber($ticketData);
 
         // Handle attachments
         if ($request->hasFile('attachments')) {
@@ -821,29 +844,8 @@ class HelpdeskController extends Controller
         $user = Auth::user();
         $isStaff = $this->isStaff();
         $canAssign = $this->canAssign();
-        $projectIds = $this->getAccessibleProjectIds();
 
-        // Check access
-        if (!$isStaff) {
-            // Client user - check if ticket's asset is in their accessible projects
-            if ($ticket->asset_id) {
-                $asset = Asset::find($ticket->asset_id);
-                if (!$asset || ($projectIds !== null && !in_array($asset->project_id, $projectIds))) {
-                    // Also allow if they created the ticket
-                    if ($ticket->created_by !== $user->id) {
-                        abort(403);
-                    }
-                }
-            } elseif ($ticket->created_by !== $user->id) {
-                abort(403);
-            }
-        } elseif (!$this->canSeeAllTickets()) {
-            // Staff (non-Administrator) can only see their own tickets or assigned
-            $isAssigned = $ticket->assignees()->where('user_id', $user->id)->exists();
-            if ($ticket->created_by !== $user->id && $ticket->assigned_to !== $user->id && !$isAssigned) {
-                abort(403, 'You can only view tickets you created or assigned to you.');
-            }
-        }
+        $this->authorizeTicket($ticket);
 
         $ticket->load([
             'creator', 'assignee', 'assignees.employee', 
@@ -874,23 +876,9 @@ class HelpdeskController extends Controller
 
     public function reply(Request $request, Ticket $ticket)
     {
-        $user = Auth::user();
         $isStaff = $this->isStaff();
-        $projectIds = $this->getAccessibleProjectIds();
 
-        // Check access (same as show)
-        if (!$isStaff) {
-            if ($ticket->asset_id) {
-                $asset = Asset::find($ticket->asset_id);
-                if (!$asset || ($projectIds !== null && !in_array($asset->project_id, $projectIds))) {
-                    if ($ticket->created_by !== $user->id) {
-                        abort(403);
-                    }
-                }
-            } elseif ($ticket->created_by !== $user->id) {
-                abort(403);
-            }
-        }
+        $this->authorizeTicket($ticket);
 
         $validated = $request->validate([
             'message' => 'required|string',
@@ -944,20 +932,26 @@ class HelpdeskController extends Controller
         if (!$this->isStaff()) {
             abort(403);
         }
+        $this->authorizeTicket($ticket);
 
         $validated = $request->validate([
             'status_id' => 'required|exists:ticket_statuses,id',
         ]);
 
         $oldStatus = $ticket->status;
+        $oldStatusId = $ticket->status_id;
         $newStatus = TicketStatus::find($validated['status_id']);
-        $statusSlug = strtolower(str_replace(' ', '_', $newStatus->name));
+        $statusSlug = Ticket::statusColumnFor($newStatus);
+        $isResolved = $statusSlug === 'resolved';
+        $isClosed = $newStatus->is_closed || $statusSlug === 'closed';
 
         $ticket->update([
             'status_id' => $validated['status_id'],
             'status' => $statusSlug,
-            'resolved_at' => $newStatus->name === 'Resolved' ? now() : $ticket->resolved_at,
-            'closed_at' => $newStatus->is_closed ? now() : $ticket->closed_at,
+            // First time only, so saving the same status again does not move it.
+            // Reopening a ticket clears both, otherwise reports count it as finished.
+            'resolved_at' => $isResolved ? ($ticket->resolved_at ?? now()) : ($isClosed ? $ticket->resolved_at : null),
+            'closed_at' => $isClosed ? ($ticket->closed_at ?? now()) : null,
         ]);
 
         // Log status update
@@ -967,7 +961,7 @@ class HelpdeskController extends Controller
             // Silent fail
         }
 
-        if ($oldStatus !== $statusSlug) {
+        if ($oldStatusId !== $newStatus->id) {
             $emailService = new HelpdeskEmailService();
             $notificationService = new TicketNotificationService($emailService);
             $notificationService->sendStatusChangeNotifications($ticket, $oldStatus);
@@ -1027,24 +1021,10 @@ class HelpdeskController extends Controller
 
     public function downloadAttachment(TicketAttachment $attachment)
     {
-        $user = Auth::user();
-        $isStaff = $this->isStaff();
-        $projectIds = $this->getAccessibleProjectIds();
         $ticket = $attachment->ticket;
 
-        // Check access
-        if (!$isStaff) {
-            if ($ticket->asset_id) {
-                $asset = Asset::find($ticket->asset_id);
-                if (!$asset || ($projectIds !== null && !in_array($asset->project_id, $projectIds))) {
-                    if ($ticket->created_by !== $user->id) {
-                        abort(403);
-                    }
-                }
-            } elseif ($ticket->created_by !== $user->id) {
-                abort(403);
-            }
-        }
+        abort_unless($ticket, 404);
+        $this->authorizeTicket($ticket);
 
         $path = 'ticket-attachments/' . $attachment->ticket_id . '/' . $attachment->filename;
         
@@ -1060,6 +1040,7 @@ class HelpdeskController extends Controller
         if (!$this->isStaff()) {
             abort(403);
         }
+        $this->authorizeTicket($ticket);
 
         $ticketNumber = $ticket->ticket_number;
         $ticketSubject = $ticket->subject;
@@ -1070,7 +1051,8 @@ class HelpdeskController extends Controller
             // Silent fail
         }
 
-        Storage::disk('local')->deleteDirectory('ticket-attachments/' . $ticket->id);
+        // Attachments stay on disk until the ticket is permanently deleted from the
+        // recycle bin; see Ticket::booted().
         $ticket->delete();
 
         return redirect()->route('helpdesk.index')

@@ -41,7 +41,7 @@
                     <div>
                         <label class="block text-gray-500 mb-1" style="font-size: 11px; font-family: Poppins, sans-serif;">Client</label>
                         <div class="px-3 py-2 bg-gray-50 border border-gray-200 rounded" style="min-height: 32px;">
-                            <span class="text-xs text-gray-900" style="font-size: 11px; font-family: Poppins, sans-serif;">{{ $project->client?->name ?? '-' }}</span>
+                            <span class="text-xs text-gray-900" style="font-size: 11px; font-family: Poppins, sans-serif;">{{ $project->client_label ?? '-' }}</span>
                         </div>
                     </div>
                     <div>

@@ -82,7 +82,10 @@
                     <div class="text-xs font-medium text-gray-900 truncate" title="{{ $project->name }}">{{ Str::limit($project->name, 50) }}</div>
                 </td>
                 <td class="px-4 py-3 whitespace-nowrap">
-                    <span class="text-xs text-gray-500">{{ $project->client->name ?? '-' }}</span>
+                    <div class="text-xs text-gray-700">{{ $project->client_label ?? '-' }}</div>
+                    @if($project->users->isNotEmpty())
+                    <div class="text-gray-400 truncate" style="font-size: 10px; max-width: 260px;" title="{{ $project->users->pluck('name')->join(', ') }}">{{ $project->users->pluck('name')->join(', ') }}</div>
+                    @endif
                 </td>
                 <td class="px-4 py-3 whitespace-nowrap text-center">
                     <span class="inline-flex px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">

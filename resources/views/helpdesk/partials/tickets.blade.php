@@ -106,7 +106,7 @@
                 <td class="px-4 py-3">
                     @if(!$client)
                     <div>
-                        <span class="text-xs font-medium text-gray-900" style="font-family: Poppins, sans-serif;">{{ $ticket->client->name ?? '-' }}</span>
+                        <span class="text-xs font-medium text-gray-900" style="font-family: Poppins, sans-serif;">{{ $ticket->client_label ?? '-' }}</span>
                     </div>
                     @endif
                     <div class="{{ !$client ? 'mt-0.5' : '' }}">

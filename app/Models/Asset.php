@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AttachmentService;
 use App\Traits\RecycleBin;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -56,6 +57,11 @@ class Asset extends Model
     public function vendor()
     {
         return $this->belongsTo(Vendor::class);
+    }
+
+    protected static function booted(): void
+    {
+        static::forceDeleting(fn (self $asset) => app(AttachmentService::class)->deleteAllFor($asset));
     }
 
     public function attachments()

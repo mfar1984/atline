@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Traits\RecycleBin;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Storage;
 
 class Ticket extends Model
 {
@@ -104,11 +106,76 @@ class Ticket extends Model
 
     public static function generateTicketNumber(): string
     {
-        $prefix = 'TKT';
-        $date = now()->format('Ymd');
-        $lastTicket = self::whereDate('created_at', today())->orderBy('id', 'desc')->first();
-        $sequence = $lastTicket ? (int)substr($lastTicket->ticket_number, -4) + 1 : 1;
-        return $prefix . $date . str_pad($sequence, 4, '0', STR_PAD_LEFT);
+        $prefix = 'TKT' . now()->format('Ymd');
+
+        // Deleted tickets still hold their number (the column is unique), so they count.
+        $last = self::withTrashed()
+            ->where('ticket_number', 'like', $prefix . '%')
+            ->orderByRaw('LENGTH(ticket_number) DESC')
+            ->orderByDesc('ticket_number')
+            ->value('ticket_number');
+
+        $sequence = $last ? (int) substr($last, strlen($prefix)) + 1 : 1;
+
+        return $prefix . str_pad($sequence, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Create a ticket with the next free number.
+     *
+     * Two people submitting at the same moment can be given the same number; the
+     * loser simply takes the next one instead of seeing an error.
+     */
+    public static function createWithNumber(array $attributes): self
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return self::create(['ticket_number' => self::generateTicketNumber()] + $attributes);
+            } catch (UniqueConstraintViolationException $e) {
+                if ($attempt >= 5) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /**
+     * The status column is a fixed ENUM, while statuses can be added or renamed on
+     * screen. Anything the column does not know is stored as its nearest value;
+     * status_id still points at the real status.
+     */
+    public static function statusColumnFor(TicketStatus $status): string
+    {
+        $slug = strtolower(str_replace(' ', '_', $status->name));
+
+        if (in_array($slug, ['open', 'in_progress', 'pending', 'on_hold', 'resolved', 'closed'], true)) {
+            return $slug;
+        }
+
+        return $status->is_closed ? 'closed' : 'in_progress';
+    }
+
+    /** Same idea for the priority column. */
+    public static function priorityColumnFor(?TicketPriority $priority): string
+    {
+        $slug = strtolower($priority->name ?? 'medium');
+
+        return in_array($slug, ['low', 'medium', 'high', 'urgent', 'critical'], true) ? $slug : 'medium';
+    }
+
+    /** Name to show wherever a screen says "Client". */
+    public function getClientLabelAttribute(): ?string
+    {
+        return $this->organization?->name
+            ?? $this->asset?->project?->client_label
+            ?? $this->client?->name;
+    }
+
+    protected static function booted(): void
+    {
+        static::forceDeleted(function (self $ticket) {
+            Storage::disk('local')->deleteDirectory('ticket-attachments/' . $ticket->id);
+        });
     }
 
     public function getPriorityColorAttribute(): string

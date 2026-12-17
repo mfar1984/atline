@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\ActivityLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use PragmaRX\Google2FA\Google2FA;
 
 class TwoFactorController extends Controller
@@ -23,7 +24,8 @@ class TwoFactorController extends Controller
     public function verify(Request $request)
     {
         $request->validate([
-            'code' => 'required|string|size:6',
+            // 6 digits from the app, or a recovery code (XXXXXXXX-XXXXXXXX)
+            'code' => 'required|string|max:20',
         ]);
         
         $userId = session('2fa:user_id');
@@ -42,15 +44,27 @@ class TwoFactorController extends Controller
                 ->withErrors(['email' => 'User not found.']);
         }
         
+        // Limited per account, not per session or IP: logging in again must not buy
+        // another round of guesses at a six-digit code.
+        $throttleKey = '2fa-verify:' . $user->id;
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $minutes = (int) ceil(RateLimiter::availableIn($throttleKey) / 60);
+
+            return back()->withErrors(['code' => "Too many incorrect codes. Please try again in {$minutes} minute(s)."]);
+        }
+
+        $code = strtoupper(trim($request->code));
         $google2fa = new Google2FA();
         $secret = decrypt($user->two_factor_secret);
         
         // Check if it's a recovery code
-        $recoveryCodes = json_decode(decrypt($user->two_factor_recovery_codes), true) ?? [];
+        $recoveryCodes = $user->two_factor_recovery_codes
+            ? (json_decode(decrypt($user->two_factor_recovery_codes), true) ?? [])
+            : [];
         
-        if (in_array($request->code, $recoveryCodes)) {
+        if (in_array($code, $recoveryCodes, true)) {
             // Remove used recovery code
-            $recoveryCodes = array_values(array_diff($recoveryCodes, [$request->code]));
+            $recoveryCodes = array_values(array_diff($recoveryCodes, [$code]));
             $user->two_factor_recovery_codes = encrypt(json_encode($recoveryCodes));
             $user->save();
             
@@ -61,6 +75,7 @@ class TwoFactorController extends Controller
             
             // Reset failed attempts
             $user->resetFailedAttempts();
+            RateLimiter::clear($throttleKey);
             
             // Log login activity
             ActivityLogService::logLogin();
@@ -70,9 +85,11 @@ class TwoFactorController extends Controller
         }
         
         // Verify TOTP code
-        $valid = $google2fa->verifyKey($secret, $request->code);
+        $valid = preg_match('/^\d{6}$/', $code) && $google2fa->verifyKey($secret, $code);
         
         if (!$valid) {
+            RateLimiter::hit($throttleKey, 15 * 60);
+
             return back()->withErrors(['code' => 'Invalid authentication code. Please try again.']);
         }
         
@@ -83,6 +100,7 @@ class TwoFactorController extends Controller
         
         // Reset failed attempts
         $user->resetFailedAttempts();
+        RateLimiter::clear($throttleKey);
         
         // Log login activity
         ActivityLogService::logLogin();

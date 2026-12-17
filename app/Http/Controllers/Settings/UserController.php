@@ -8,12 +8,15 @@ use App\Models\Role;
 use App\Models\SystemSetting;
 use App\Models\UserVaultKey;
 use App\Services\ActivityLogService;
+use App\Traits\GuardsPrivileges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 
 class UserController extends Controller
 {
+    use GuardsPrivileges;
+
     /**
      * Get password validation rules based on system settings
      */
@@ -79,6 +82,8 @@ class UserController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
+        $this->guardRoleAssignment($validated['role_id'] ?? null);
+
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
@@ -128,6 +133,9 @@ class UserController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
+        $this->guardAccount($user);
+        $this->guardRoleAssignment($validated['role_id'] ?? null);
+
         $oldValues = $user->only(['name', 'email', 'role_id', 'is_active']);
 
         $data = [
@@ -160,6 +168,8 @@ class UserController extends Controller
             return redirect()->route('settings.users.index')
                 ->with('error', 'You cannot delete your own account.');
         }
+
+        $this->guardAccount($user);
 
         $userName = $user->name;
 
