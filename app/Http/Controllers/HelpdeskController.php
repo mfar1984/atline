@@ -30,80 +30,123 @@ class HelpdeskController extends Controller
     use ProjectAccess;
 
     /**
-     * Calculate average response time for tickets
+     * Read the organization/project filter for the reports tab.
+     *
+     * The dropdown options are limited to what the user may access, and a value
+     * from the URL is only honoured if it is one of those options. A project that
+     * does not belong to the chosen organization is dropped.
      */
-    private function calculateAvgResponseTime($projectIds = null)
+    private function resolveReportFilters(Request $request, ?array $projectIds): array
     {
-        $query = Ticket::whereNotNull('resolved_at');
-        
-        if ($projectIds !== null) {
-            $query->whereHas('asset', function($q) use ($projectIds) {
-                $q->whereIn('project_id', $projectIds);
+        $projects = Project::query()
+            ->when($projectIds !== null, fn($q) => $q->whereIn('id', $projectIds))
+            ->orderBy('name')
+            ->get(['id', 'name', 'organization_id']);
+
+        $organizations = Organization::query()
+            ->when($projectIds !== null, fn($q) => $q->whereIn('id', $projects->pluck('organization_id')->filter()->unique()))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $organizationInput = $request->query('organization_id');
+        $projectInput = $request->query('project_id');
+
+        $organization = is_numeric($organizationInput) ? $organizations->firstWhere('id', (int) $organizationInput) : null;
+        $project = is_numeric($projectInput) ? $projects->firstWhere('id', (int) $projectInput) : null;
+
+        if ($organization && $project && $project->organization_id !== $organization->id) {
+            $project = null;
+        }
+
+        return [
+            'organizations' => $organizations,
+            'projects' => $projects,
+            'organization' => $organization,
+            'project' => $project,
+        ];
+    }
+
+    /**
+     * Narrow a ticket query to the selected organization and/or project.
+     *
+     * Tickets have no project of their own, so the project comes from the asset.
+     * Deleted assets still count, otherwise old tickets would vanish from reports.
+     */
+    private function applyReportFilters($query, ?Organization $organization, ?Project $project)
+    {
+        if ($organization) {
+            $query->where(function($q) use ($organization) {
+                $q->where('organization_id', $organization->id)
+                  ->orWhere(function($q2) use ($organization) {
+                      // Tickets with no organization saved: use the asset's project
+                      $q2->whereNull('organization_id')
+                         ->whereHas('asset', function($q3) use ($organization) {
+                             $q3->withTrashed()->whereHas('project', function($q4) use ($organization) {
+                                 $q4->where('organization_id', $organization->id);
+                             });
+                         });
+                  });
             });
         }
 
-        $tickets = $query->get();
-        
-        if ($tickets->isEmpty()) {
+        if ($project) {
+            $query->whereHas('asset', function($q) use ($project) {
+                $q->withTrashed()->where('project_id', $project->id);
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * Hours from ticket creation to the first staff reply, one entry per
+     * answered ticket. Internal notes are not a response to the client.
+     */
+    private function getFirstResponseHours($baseQuery)
+    {
+        $firstReplies = TicketReply::whereIn('ticket_id', (clone $baseQuery)->select('tickets.id'))
+            ->where('is_internal_note', false)
+            ->whereHas('user', fn($q) => $q->whereHas('employee'))
+            ->groupBy('ticket_id')
+            ->selectRaw('ticket_id, MIN(created_at) as first_reply_at')
+            ->toBase()
+            ->pluck('first_reply_at', 'ticket_id');
+
+        return (clone $baseQuery)->whereIn('id', $firstReplies->keys())
+            ->get(['id', 'created_at'])
+            ->map(fn($ticket) => $ticket->created_at->diffInHours($firstReplies[$ticket->id]));
+    }
+
+    /**
+     * Format an average number of hours for the report cards
+     */
+    private function formatAvgHours($avgHours): string
+    {
+        if (!$avgHours) {
             return '0h';
         }
-
-        $totalHours = 0;
-        foreach ($tickets as $ticket) {
-            $totalHours += $ticket->created_at->diffInHours($ticket->resolved_at);
+        if ($avgHours < 1) {
+            return max(1, (int) round($avgHours * 60)) . 'm';
         }
-
-        $avgHours = $totalHours / $tickets->count();
-        
         if ($avgHours < 24) {
             return round($avgHours) . 'h';
-        } else {
-            return round($avgHours / 24, 1) . 'd';
         }
+
+        return round($avgHours / 24, 1) . 'd';
     }
 
     /**
      * Calculate average resolution time for tickets (from first reply to resolved)
      */
-    private function calculateAvgResolutionTime($projectIds = null)
+    private function calculateAvgResolutionTime($baseQuery): string
     {
-        $query = Ticket::whereNotNull('resolved_at')->whereHas('replies');
-        
-        if ($projectIds !== null) {
-            $query->whereHas('asset', function($q) use ($projectIds) {
-                $q->whereIn('project_id', $projectIds);
-            });
-        }
+        $hours = (clone $baseQuery)->whereNotNull('resolved_at')
+            ->whereHas('replies')
+            ->withMin('replies', 'created_at')
+            ->get()
+            ->map(fn($ticket) => \Illuminate\Support\Carbon::parse($ticket->replies_min_created_at)->diffInHours($ticket->resolved_at));
 
-        $tickets = $query->with(['replies' => function($q) {
-            $q->orderBy('created_at', 'asc')->limit(1);
-        }])->get();
-        
-        if ($tickets->isEmpty()) {
-            return '0h';
-        }
-
-        $totalHours = 0;
-        $count = 0;
-        foreach ($tickets as $ticket) {
-            $firstReply = $ticket->replies->first();
-            if ($firstReply) {
-                $totalHours += $firstReply->created_at->diffInHours($ticket->resolved_at);
-                $count++;
-            }
-        }
-
-        if ($count === 0) {
-            return '0h';
-        }
-
-        $avgHours = $totalHours / $count;
-        
-        if ($avgHours < 24) {
-            return round($avgHours) . 'h';
-        } else {
-            return round($avgHours / 24, 1) . 'd';
-        }
+        return $this->formatAvgHours($hours->avg());
     }
 
     /**
@@ -433,25 +476,36 @@ class HelpdeskController extends Controller
         $responseTimeDistribution = collect();
         $recentTickets = collect();
         $isClient = $isClientUser;
+        $reportFilters = [];
 
         if ($activeTab === 'reports') {
-            // Build base query with access filter
-            $baseQuery = $this->getAccessibleTicketQuery();
+            $reportFilters = $this->resolveReportFilters($request, $projectIds);
+
+            // Every figure below is derived from this query, so the access rules
+            // and the organization/project filter apply to all of them alike.
+            $baseQuery = $this->applyReportFilters(
+                $this->getAccessibleTicketQuery(),
+                $reportFilters['organization'],
+                $reportFilters['project']
+            );
+            $inReport = fn($q) => $q->whereIn('tickets.id', (clone $baseQuery)->select('tickets.id'));
+            $reportReplies = fn() => TicketReply::whereIn('ticket_id', (clone $baseQuery)->select('tickets.id'));
+            $firstResponseHours = $this->getFirstResponseHours($baseQuery);
 
             // Get reply counts
-            $totalReplies = TicketReply::query();
-            $staffReplies = TicketReply::whereHas('user', function($q) {
+            $totalReplies = $reportReplies();
+            $staffReplies = $reportReplies()->whereHas('user', function($q) {
                 $q->whereHas('employee');
             });
-            $clientReplies = TicketReply::whereHas('user', function($q) {
+            $clientReplies = $reportReplies()->whereHas('user', function($q) {
                 $q->whereDoesntHave('employee');
             });
 
-            if ($projectIds !== null) {
-                $ticketIds = (clone $baseQuery)->pluck('id')->toArray();
-                $totalReplies->whereIn('ticket_id', $ticketIds);
-                $staffReplies->whereIn('ticket_id', $ticketIds);
-                $clientReplies->whereIn('ticket_id', $ticketIds);
+            // Clients covered by the report
+            if ($reportFilters['organization'] || $reportFilters['project']) {
+                $totalClients = $reportFilters['organization'] || $reportFilters['project']->organization_id ? 1 : 0;
+            } else {
+                $totalClients = $reportFilters['organizations']->count();
             }
 
             // Report Stats
@@ -462,23 +516,16 @@ class HelpdeskController extends Controller
                 'pending_tickets' => (clone $baseQuery)->where('status', 'pending')->count(),
                 'resolved_tickets' => (clone $baseQuery)->where('status', 'resolved')->count(),
                 'closed_tickets' => (clone $baseQuery)->where('status', 'closed')->count(),
-                'avg_response_time' => $this->calculateAvgResponseTime($projectIds),
-                'avg_resolution_time' => $this->calculateAvgResolutionTime($projectIds),
+                'avg_response_time' => $this->formatAvgHours($firstResponseHours->avg()),
+                'avg_resolution_time' => $this->calculateAvgResolutionTime($baseQuery),
                 'total_replies' => $totalReplies->count(),
                 'staff_replies' => $staffReplies->count(),
                 'client_replies' => $clientReplies->count(),
-                'total_organizations' => $isStaff ? Organization::count() : 
-                    ($projectIds ? Project::whereIn('id', $projectIds)->distinct('organization_id')->count('organization_id') : 0),
+                'total_clients' => $totalClients,
             ];
 
             // Tickets by Status
-            $ticketsByStatus = TicketStatus::withCount(['tickets' => function($q) use ($projectIds) {
-                if ($projectIds !== null) {
-                    $q->whereHas('asset', function($q2) use ($projectIds) {
-                        $q2->whereIn('project_id', $projectIds);
-                    });
-                }
-            }])->active()->ordered()->get()->map(function($status) {
+            $ticketsByStatus = TicketStatus::withCount(['tickets' => $inReport])->active()->ordered()->get()->map(function($status) {
                 return [
                     'name' => $status->name,
                     'count' => $status->tickets_count,
@@ -487,13 +534,7 @@ class HelpdeskController extends Controller
             });
 
             // Tickets by Priority
-            $ticketsByPriority = TicketPriority::withCount(['tickets' => function($q) use ($projectIds) {
-                if ($projectIds !== null) {
-                    $q->whereHas('asset', function($q2) use ($projectIds) {
-                        $q2->whereIn('project_id', $projectIds);
-                    });
-                }
-            }])->active()->ordered()->get()->map(function($priority) {
+            $ticketsByPriority = TicketPriority::withCount(['tickets' => $inReport])->active()->ordered()->get()->map(function($priority) {
                 return [
                     'name' => $priority->name,
                     'count' => $priority->tickets_count,
@@ -502,13 +543,7 @@ class HelpdeskController extends Controller
             });
 
             // Tickets by Category
-            $ticketsByCategory = TicketCategory::withCount(['tickets' => function($q) use ($projectIds) {
-                if ($projectIds !== null) {
-                    $q->whereHas('asset', function($q2) use ($projectIds) {
-                        $q2->whereIn('project_id', $projectIds);
-                    });
-                }
-            }])->active()->ordered()->get()->map(function($category) {
+            $ticketsByCategory = TicketCategory::withCount(['tickets' => $inReport])->active()->ordered()->get()->map(function($category) {
                 return [
                     'name' => $category->name,
                     'count' => $category->tickets_count,
@@ -517,7 +552,7 @@ class HelpdeskController extends Controller
 
             // Top Organizations by Tickets (staff only)
             if ($isStaff) {
-                $topClientsByTickets = Organization::withCount(['tickets'])
+                $topClientsByTickets = Organization::withCount(['tickets' => $inReport])
                     ->orderByDesc('tickets_count')
                     ->limit(5)
                     ->get()
@@ -563,11 +598,11 @@ class HelpdeskController extends Controller
                 $replyComparison = collect();
                 for ($i = 5; $i >= 0; $i--) {
                     $date = now()->subMonths($i);
-                    $staffCount = TicketReply::whereYear('created_at', $date->year)
+                    $staffCount = $reportReplies()->whereYear('created_at', $date->year)
                         ->whereMonth('created_at', $date->month)
                         ->whereHas('user', fn($q) => $q->whereHas('employee'))
                         ->count();
-                    $clientCount = TicketReply::whereYear('created_at', $date->year)
+                    $clientCount = $reportReplies()->whereYear('created_at', $date->year)
                         ->whereMonth('created_at', $date->month)
                         ->whereHas('user', fn($q) => $q->whereDoesntHave('employee'))
                         ->count();
@@ -588,25 +623,17 @@ class HelpdeskController extends Controller
                     '> 3 days' => 0,
                 ];
 
-                $ticketsWithFirstReply = Ticket::whereHas('replies')->with(['replies' => function($q) {
-                    $q->orderBy('created_at', 'asc')->limit(1);
-                }])->get();
-
-                foreach ($ticketsWithFirstReply as $t) {
-                    $firstReply = $t->replies->first();
-                    if ($firstReply) {
-                        $hours = $t->created_at->diffInHours($firstReply->created_at);
-                        if ($hours < 1) {
-                            $responseTimeCounts['< 1 hour']++;
-                        } elseif ($hours < 4) {
-                            $responseTimeCounts['1-4 hours']++;
-                        } elseif ($hours < 24) {
-                            $responseTimeCounts['4-24 hours']++;
-                        } elseif ($hours < 72) {
-                            $responseTimeCounts['1-3 days']++;
-                        } else {
-                            $responseTimeCounts['> 3 days']++;
-                        }
+                foreach ($firstResponseHours as $hours) {
+                    if ($hours < 1) {
+                        $responseTimeCounts['< 1 hour']++;
+                    } elseif ($hours < 4) {
+                        $responseTimeCounts['1-4 hours']++;
+                    } elseif ($hours < 24) {
+                        $responseTimeCounts['4-24 hours']++;
+                    } elseif ($hours < 72) {
+                        $responseTimeCounts['1-3 days']++;
+                    } else {
+                        $responseTimeCounts['> 3 days']++;
                     }
                 }
 
@@ -638,7 +665,8 @@ class HelpdeskController extends Controller
             'ticketStatuses', 'activeCategories', 'activePriorities', 'activeStatuses', 
             'emailTemplates', 'reportStats', 'ticketsByStatus', 'ticketsByPriority', 
             'ticketsByCategory', 'topClientsByTickets', 'monthlyTrend', 'weeklyResolved', 
-            'replyComparison', 'responseTimeDistribution', 'recentTickets', 'isClient'
+            'replyComparison', 'responseTimeDistribution', 'recentTickets', 'isClient',
+            'reportFilters'
         ));
     }
 
@@ -1014,7 +1042,12 @@ class HelpdeskController extends Controller
         $ticket->update(['assigned_to' => null]);
 
         if ($ticket->status === 'open' && count($assigneeIds) > 0) {
-            $ticket->update(['status' => 'in_progress']);
+            // Keep status_id in step: the report charts and status badges read it
+            $inProgress = TicketStatus::where('name', 'In Progress')->first();
+            $ticket->update([
+                'status' => 'in_progress',
+                'status_id' => $inProgress->id ?? $ticket->status_id,
+            ]);
         }
 
         $newAssigneeIds = array_diff($assigneeIds, $currentAssigneeIds);

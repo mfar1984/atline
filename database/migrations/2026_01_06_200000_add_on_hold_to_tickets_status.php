@@ -9,6 +9,12 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // SQLite (the test database) has no MODIFY COLUMN
+        if (DB::getDriverName() === 'sqlite') {
+            Schema::table('tickets', fn (Blueprint $table) => $table->string('status')->default('open')->change());
+            return;
+        }
+
         // Modify the status enum to include 'on_hold'
         DB::statement("ALTER TABLE tickets MODIFY COLUMN status ENUM('open', 'in_progress', 'pending', 'on_hold', 'resolved', 'closed') DEFAULT 'open'");
     }

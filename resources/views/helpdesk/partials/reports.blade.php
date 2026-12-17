@@ -1,10 +1,21 @@
 <!-- Reports Container -->
 <div style="width: 100%; max-width: 100%; overflow: hidden; box-sizing: border-box;">
+@php
+    $filterOrganization = $reportFilters['organization'] ?? null;
+    $filterProject = $reportFilters['project'] ?? null;
+@endphp
 <!-- Header -->
 <div class="flex items-center justify-between mb-6">
     <div>
         <h3 class="text-sm font-semibold text-gray-900" style="font-family: Poppins, sans-serif;">Helpdesk Reports & Analytics</h3>
         <p class="text-xs text-gray-500 mt-1">Comprehensive overview of support ticket performance</p>
+        @if($filterOrganization || $filterProject)
+        <p class="text-xs text-gray-500 mt-1">
+            @if($filterOrganization)<span>Organization: <strong>{{ $filterOrganization->name }}</strong></span>@endif
+            @if($filterOrganization && $filterProject) &middot; @endif
+            @if($filterProject)<span>Project: <strong>{{ $filterProject->name }}</strong></span>@endif
+        </p>
+        @endif
     </div>
     @permission('helpdesk_reports.export')
     <button type="button" onclick="window.print()" 
@@ -15,6 +26,32 @@
     </button>
     @endpermission
 </div>
+
+<!-- Organization / Project Filter -->
+<style>@media print { #reportFilterForm { display: none !important; } }</style>
+<form id="reportFilterForm" action="{{ route('helpdesk.index') }}" method="GET" class="flex items-center gap-2 mb-4" style="flex-wrap: wrap;">
+    <input type="hidden" name="tab" value="reports">
+    <select name="organization_id" id="reportOrganization" aria-label="Organization" class="px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500" style="font-family: Poppins, sans-serif; min-height: 32px; font-size: 11px; min-width: 200px; max-width: 320px;">
+        <option value="">All Organizations</option>
+        @foreach($reportFilters['organizations'] ?? [] as $org)
+        <option value="{{ $org->id }}" @selected($filterOrganization?->id === $org->id)>{{ $org->name }}</option>
+        @endforeach
+    </select>
+    <select name="project_id" id="reportProject" aria-label="Project" title="Only tickets linked to an asset have a project" class="px-3 border border-gray-300 rounded text-xs focus:outline-none focus:border-blue-500" style="font-family: Poppins, sans-serif; min-height: 32px; font-size: 11px; min-width: 200px; max-width: 320px;">
+        <option value="">All Projects</option>
+        @foreach($reportFilters['projects'] ?? [] as $proj)
+        <option value="{{ $proj->id }}" data-organization="{{ $proj->organization_id }}" @selected($filterProject?->id === $proj->id)>{{ $proj->name }}</option>
+        @endforeach
+    </select>
+    <button type="submit" class="inline-flex items-center gap-2 px-3 bg-blue-600 text-white text-xs font-medium rounded hover:bg-blue-700 transition" style="min-height: 32px;">
+        <span class="material-symbols-outlined" style="font-size: 14px;">filter_alt</span>
+        FILTER
+    </button>
+    <a href="{{ route('helpdesk.index', ['tab' => 'reports']) }}" class="inline-flex items-center gap-2 px-3 text-white text-xs font-medium rounded transition" style="min-height: 32px; background-color: #dc2626;">
+        <span class="material-symbols-outlined" style="font-size: 14px;">refresh</span>
+        RESET
+    </a>
+</form>
 
 <!-- Summary Stats Cards - Row 1: Ticket Status Counts -->
 <div style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 16px;">
@@ -367,6 +404,19 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    // Only offer projects that belong to the chosen organization
+    const organizationSelect = document.getElementById('reportOrganization');
+    const projectSelect = document.getElementById('reportProject');
+    const projectOptions = Array.from(projectSelect.options);
+    const syncProjects = function() {
+        const selected = projectSelect.value;
+        const allowed = projectOptions.filter(o => !o.value || !organizationSelect.value || o.dataset.organization === organizationSelect.value);
+        projectSelect.replaceChildren(...allowed);
+        projectSelect.value = allowed.some(o => o.value === selected) ? selected : '';
+    };
+    organizationSelect.addEventListener('change', syncProjects);
+    syncProjects();
+
     const chartOptions = {
         responsive: true,
         maintainAspectRatio: false,

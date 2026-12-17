@@ -12,6 +12,12 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // SQLite (the test database) has no MODIFY COLUMN
+        if (DB::getDriverName() === 'sqlite') {
+            Schema::table('tickets', fn (Blueprint $table) => $table->string('priority')->default('medium')->change());
+            return;
+        }
+
         // Add 'critical' to the priority enum
         DB::statement("ALTER TABLE tickets MODIFY COLUMN priority ENUM('low','medium','high','urgent','critical') DEFAULT 'medium'");
     }
